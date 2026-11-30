@@ -615,4 +615,2397 @@ header h1 { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
 </div>
 
 <!-- Contagious condition picker dialog -->
-<div class="stack-d... (122 KB left)
+<div class="stack-dialog-overlay" id="contagious-dialog-overlay">
+  <div class="stack-dialog">
+    <div class="stack-dialog-title">Link Contagious to a Condition</div>
+    <div class="stack-dialog-sub">Choose which Condition this Contagious spreads.</div>
+    <div class="stack-dialog-opts" id="contagious-dialog-opts"></div>
+    <div class="stack-dialog-cancel" id="contagious-dialog-cancel">Cancel</div>
+  </div>
+</div>
+
+<script>
+
+// ─── Quality Data ──────────────────────────────────────────────────────────────
+//
+// Data model (simplified — no more Duration linking):
+//
+//  Block: { bid, isCompound, targetId, targetCount, rangeId, groups:[] }
+//  Group: { gid, items:[{id, count, attr?}] }
+//
+//  All qualities are standalone. Duration types are plain Modifiers.
+//  Status Effects and Conditions both follow the CR limit (noStack:true).
+//  Accumulation is a plain Modifier, one per ability (noStack:true).
+
+const QUALITIES = [
+  // Target (fixed order: single first, then alphabetical)
+  { id:'single',         name:'Single',                    cat:'Target',       cost:1,  flaw:false },
+  { id:'area',           name:'Area',                      cat:'Target',       cost:3,  flaw:false },
+  { id:'multi-target',   name:'Multi-Target',              cat:'Target',       cost:3,  flaw:false },
+  { id:'o-size',         name:'Obstacle Size',             cat:'Target',       cost:1,  flaw:false },
+  { id:'t-size',         name:'Terrain Size',              cat:'Target',       cost:2,  flaw:false },
+  // Range (short to long)
+  { id:'melee',          name:'Melee',                     cat:'Range',        cost:1,  flaw:false },
+  { id:'ranged',         name:'Ranged',                    cat:'Range',        cost:2,  flaw:false },
+  { id:'long-ranged',    name:'Long Ranged',               cat:'Range',        cost:3,  flaw:false },
+  // Potency
+  { id:'artifact-potency', name:'Artifact Potency',        cat:'Potency',      cost:0,  flaw:false, isArtifactPotency:true },
+  { id:'damage',         name:'Damage',                    cat:'Potency',      cost:1,  flaw:false },
+  { id:'healing',        name:'Healing',                   cat:'Potency',      cost:1,  flaw:false },
+  // Manipulation
+  { id:'abjured',        name:'Abjured',                   cat:'Manipulation', cost:3,  flaw:false, noStack:true },
+
+  { id:'hidden',         name:'Hidden',                    cat:'Manipulation', cost:3,  flaw:false, noStack:true },
+  { id:'repel',          name:'Repel',                     cat:'Manipulation', cost:3,  flaw:false, noStack:true },
+  { id:'tether',         name:'Tether',                    cat:'Manipulation', cost:3,  flaw:false, noStack:true },
+  // Modifiers
+  { id:'accumulation',   name:'Accumulation',              cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'enjoin-adapt',   name:'Adaptive Enjoin',           cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'cleave',         name:'Cleave',                    cat:'Modifier',     cost:1,  flaw:false },
+  { id:'cleave-15',      name:'Cleave Range Near',         cat:'Modifier',     cost:1,  flaw:false },
+  { id:'cleave-30',      name:'Cleave Range Short',        cat:'Modifier',     cost:2,  flaw:false },
+  { id:'concentrate',    name:'Concentrate',               cat:'Modifier',     cost:1,  flaw:false },
+  { id:'defensive',      name:'Defensive',                 cat:'Modifier',     cost:1,  flaw:false, noStack:true },
+  { id:'disperse',       name:'Disperse',                  cat:'Modifier',     cost:3,  flaw:false },
+  { id:'dur-conditions', name:'Duration - Conditions',     cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'dur-manipulate', name:'Duration - Manipulations',  cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'dur-objects',    name:'Duration - Objects',        cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'dur-potency',    name:'Duration - Potency',        cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'dur-status',     name:'Duration - Status',         cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'dynamic',        name:'Dynamic',                   cat:'Modifier',     cost:1,  flaw:false, noStack:true },
+  { id:'efficiency',     name:'Efficiency',                cat:'Modifier',     cost:3,  flaw:false },
+  { id:'enjoin',         name:'Enjoin',                    cat:'Modifier',     cost:1,  flaw:false, noStack:true },
+  { id:'enjoin-trig',    name:'Enjoin Trigger Charge',     cat:'Modifier',     cost:3,  flaw:false },
+  { id:'escalating',     name:'Escalating',                cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  { id:'gambit',         name:'Gambit',                    cat:'Modifier',     cost:1,  flaw:false, noStack:true },
+  { id:'on-next',        name:'On Next',                   cat:'Modifier',     cost:1,  flaw:false, noStack:true },
+  { id:'reactive',       name:'Reactive',                  cat:'Modifier',     cost:1,  flaw:false, noStack:true },
+  { id:'repeating',      name:'Repeating',                 cat:'Modifier',     cost:1,  flaw:false },
+  { id:'reposition',     name:'Reposition',                cat:'Modifier',     cost:1,  flaw:false },
+  { id:'suspend',        name:'Suspend',                   cat:'Modifier',     cost:1,  flaw:false },
+  { id:'versatile',      name:'Versatile',                 cat:'Modifier',     cost:3,  flaw:false, noStack:true },
+  // Animation
+  { id:'animated',       name:'Animated',                  cat:'Animation',    cost:1,  flaw:false },
+  { id:'attach',         name:'Attach',                    cat:'Animation',    cost:2,  flaw:false },
+  { id:'detonate',       name:'Detonate',                  cat:'Animation',    cost:3,  flaw:false },
+  // Status Effects
+  { id:'amplification',  name:'Amplification',             cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'attrition',      name:'Attrition',                 cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'destabilize',    name:'Destabilize',               cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'empower',        name:'Empower',                   cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'expose',         name:'Expose',                    cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'fortify',        name:'Fortify',                   cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'hearten',        name:'Hearten',                   cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'infect',         name:'Infect',                    cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'inoculate',      name:'Inoculate',                 cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'magnify',        name:'Magnify',                   cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'protection',     name:'Protection',                cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'quell',          name:'Quell',                     cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'weaken',         name:'Weaken',                    cat:'Status',       cost:3,  flaw:false, noStack:true },
+  { id:'wither',         name:'Wither',                    cat:'Status',       cost:3,  flaw:false, noStack:true },
+  // Conditions
+  // Conditions — Glories
+  { id:'boost',          name:'Boost',                     cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'courage',        name:'Courage',                   cat:'Condition',    cost:1,  flaw:false, noStack:true },
+  { id:'determined',     name:'Determined',                cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'elude',          name:'Elude',                     cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'enkindle',       name:'Enkindle',                  cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'freedom',        name:'Freedom',                   cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'galvanize',      name:'Galvanize',                 cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'hasten',         name:'Hasten',                    cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'invigorate',     name:'Invigorate',                cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'prepare',        name:'Prepare',                   cat:'Condition',    cost:1,  flaw:false, noStack:true },
+  { id:'quicken',        name:'Quicken',                   cat:'Condition',    cost:1,  flaw:false, noStack:true },
+  { id:'stimulate',      name:'Stimulate',                 cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'temper',         name:'Temper',                    cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  // Conditions — Maladies
+  { id:'ambush',         name:'Ambush',                    cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'blind',          name:'Blind',                     cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'burden',         name:'Burden',                    cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'disparage',      name:'Disparage',                 cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'exhaust',        name:'Exhaust',                   cat:'Condition',    cost:1,  flaw:false, noStack:true },
+  { id:'fatigue',        name:'Fatigue',                   cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'fear',           name:'Fear',                      cat:'Condition',    cost:1,  flaw:false, noStack:true },
+  { id:'restrain',       name:'Restrain',                  cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'root',           name:'Root',                      cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'strain',         name:'Strain',                    cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'sunder',         name:'Sunder',                    cat:'Condition',    cost:2,  flaw:false, noStack:true },
+  { id:'torpor',         name:'Torpor',                    cat:'Condition',    cost:3,  flaw:false, noStack:true },
+  { id:'unbalance',      name:'Unbalance',                 cat:'Condition',    cost:1,  flaw:false, noStack:true },
+  // Terrain
+  { id:'to-disperse',    name:'Disperse',                  cat:'Terrain',      cost:3,  flaw:false, noStack:true },
+  { id:'to-tenacity',    name:'Tenacity',                  cat:'Terrain',      cost:3,  flaw:false },
+  // Terrain Effect
+  { id:'t-bless',        name:'Bless',                     cat:'Terrain Effect', cost:3, flaw:false },
+  { id:'t-consecrate',   name:'Consecrate',                cat:'Terrain Effect', cost:3, flaw:false, noStack:true },
+  { id:'t-curse',        name:'Curse',                     cat:'Terrain Effect', cost:3, flaw:false },
+  { id:'t-damage',       name:'Damage',                    cat:'Terrain Effect', cost:1, flaw:false },
+  { id:'t-energizing',   name:'Energizing',                cat:'Terrain Effect', cost:2, flaw:false, noStack:true },
+  { id:'t-healing',      name:'Healing',                   cat:'Terrain Effect', cost:1, flaw:false },
+  { id:'t-heaving',      name:'Heaving',                   cat:'Terrain Effect', cost:3, flaw:false, noStack:true },
+  { id:'t-inspiring',    name:'Inspiring',                 cat:'Terrain Effect', cost:3, flaw:false, noStack:true },
+  { id:'t-profane',      name:'Profane',                   cat:'Terrain Effect', cost:3, flaw:false, noStack:true },
+  { id:'t-rallying',     name:'Rallying',                  cat:'Terrain Effect', cost:3, flaw:false, noStack:true },
+  { id:'t-rough',        name:'Rough',                     cat:'Terrain Effect', cost:1, flaw:false, noStack:true },
+  { id:'t-slippery',     name:'Slippery',                  cat:'Terrain Effect', cost:3, flaw:false, noStack:true },
+  { id:'t-unstable',     name:'Unstable',                  cat:'Terrain Effect', cost:3, flaw:false, noStack:true },
+  // Obstacle
+  { id:'o-disperse',     name:'Disperse',                  cat:'Obstacle',     cost:3,  flaw:false, noStack:true },
+  { id:'o-tenacity',     name:'Tenacity',                  cat:'Obstacle',     cost:3,  flaw:false },
+  // Obstacle Effect
+  { id:'o-aura',         name:'Aura',                      cat:'Obstacle Effect', cost:3, flaw:false },
+  { id:'o-bless',        name:'Bless',                     cat:'Obstacle Effect', cost:3, flaw:false },
+  { id:'o-consecrate',   name:'Consecrate',                cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
+  { id:'o-curse',        name:'Curse',                     cat:'Obstacle Effect', cost:3, flaw:false },
+  { id:'o-damage',       name:'Damage',                    cat:'Obstacle Effect', cost:1, flaw:false },
+  { id:'o-guiding',      name:'Guiding',                   cat:'Obstacle Effect', cost:1, flaw:false },
+  { id:'o-healing',      name:'Healing',                   cat:'Obstacle Effect', cost:1, flaw:false },
+  { id:'o-paling',       name:'Paling',                    cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
+  { id:'o-profane',      name:'Profane',                   cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
+  { id:'o-repelling',    name:'Repelling',                 cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
+  { id:'o-volleying',    name:'Volleying',                 cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
+  // Design Actions
+  { id:'add-employ',     name:'Additional Employ',                 cat:'Design', cost:3, flaw:false },
+  { id:'gain-add-use',   name:'Design Action Additional Use',      cat:'Design', cost:3, flaw:false },
+  { id:'emp-charge',     name:'Employ Charge Design Action',       cat:'Design', cost:2, flaw:false },
+  { id:'emp-limited',    name:'Employ Limited Design Action',      cat:'Design', cost:1, flaw:false },
+  { id:'gain-charge',    name:'Gain Charge Design Action',         cat:'Design', cost:3, flaw:false },
+  { id:'gain-limited',   name:'Gain Limited Design Action',        cat:'Design', cost:2, flaw:false },
+  // Flaws
+  { id:'flaw-backlash',  name:'Backlash',                          cat:'Flaw',   cost:-2, flaw:true },
+  { id:'flaw-capric',    name:'Capricious',                        cat:'Flaw',   cost:-2, flaw:true },
+  { id:'flaw-fragile',   name:'Fragile',                           cat:'Flaw',   cost:-3, flaw:true },
+  { id:'flaw-demand',    name:'Demanding',                         cat:'Flaw',   cost:-2, flaw:true },
+  { id:'flaw-cd',        name:'Enforced Cooldown',                 cat:'Flaw',   cost:-1, flaw:true },
+  { id:'flaw-glory',     name:'Ends on Receiving Glory',           cat:'Flaw',   cost:-3, flaw:true },
+  { id:'flaw-malady',    name:'Ends on Receiving Malady',          cat:'Flaw',   cost:-2, flaw:true },
+  { id:'flaw-suffer',    name:'Ends on Suffering Action',          cat:'Flaw',   cost:-3, flaw:true },
+  { id:'flaw-harrow',    name:'Harrowing',                         cat:'Flaw',   cost:-2, flaw:true },
+  { id:'flaw-limr',      name:'Limited Range',                     cat:'Flaw',   cost:-1, flaw:true },
+  { id:'flaw-mself',     name:'Malady to Self',                    cat:'Flaw',   cost:-1, flaw:true },
+  { id:'flaw-mdur',      name:'Malady to Self Duration',           cat:'Flaw',   cost:-3, flaw:true },
+  { id:'flaw-minr',      name:'Minimum Range',                     cat:'Flaw',   cost:-1, flaw:true },
+  { id:'flaw-remorse',   name:'Remorseful',                        cat:'Flaw',   cost:-3, flaw:true },
+  { id:'flaw-restr',     name:'Restricted Uses',                   cat:'Flaw',   cost:-3, flaw:true },
+  { id:'flaw-seq',       name:'Sequenced',                         cat:'Flaw',   cost:-1, flaw:true },
+  { id:'flaw-taxing',    name:'Taxing',                            cat:'Flaw',   cost:-2, flaw:true },
+  { id:'flaw-unique',    name:'Unique Requirement',                cat:'Flaw',   cost:-1, flaw:true },
+]
+
+const Q = Object.fromEntries(QUALITIES.map(q=>[q.id,q]));
+const CAT_CSS = {
+  Target:'cat-target', Range:'cat-range', Potency:'cat-potency',
+  Manipulation:'cat-manipulation', Modifier:'cat-modifier', Animation:'cat-animation',
+  Status:'cat-status', Condition:'cat-condition', Design:'cat-design', Flaw:'cat-flaw',
+  Terrain:'cat-terrain', 'Terrain Effect':'cat-terrain-effect',
+  Obstacle:'cat-obstacle', 'Obstacle Effect':'cat-obstacle-effect',
+};
+const CATEGORIES = [...new Set(QUALITIES.map(q=>q.cat))];
+const ATTRIBUTES = ['Power','Finesse','Resolve','Intensity','Awareness'];
+
+const RANGE_DESC = {
+  melee:         'Adjacent',
+  ranged:        '10–30 ft',
+  'long-ranged': '10–100 ft',
+};
+
+const T_TIERS=['','Tiny (4 sp)','Small (16 sp)','Average (36 sp)','Large (64 sp)','Huge (100 sp)'];
+const O_TIERS=['','Tiny (1 sp)','Small (4 sp)','Average (9 sp)','Large (16 sp)','Huge (25 sp)'];
+
+const RESILIENCE_DMG = {
+  fear:1, unbalance:1, exhaust:1,
+  blind:3, sunder:3, root:3, restrain:3, disparage:3,
+  torpor:5, fatigue:5, ambush:5, strain:5,
+};
+
+const STATUS_VALUES = {
+  empower:5, hearten:5, magnify:5, protection:5,
+  weaken:5, wither:5, quell:5, amplification:5,
+  attrition:2, expose:2, inoculate:2,
+  fortify:1, destabilize:1, infect:1,
+};
+
+// ─── Totals ────────────────────────────────────────────────────────────────────
+function calcTotals() {
+  let dmgCount=0, healCount=0, resTotal=0, artifactPotency=0;
+  const statusPresent=new Set();
+  for (const b of blocks) {
+    for (const g of b.groups) {
+      for (const it of g.items) {
+        if(it.id==='damage'||it.id==='t-damage'||it.id==='o-damage') dmgCount += it.count;
+        if(it.id==='healing'||it.id==='t-healing'||it.id==='o-healing') healCount += it.count;
+        if(Q[it.id]?.isArtifactPotency) artifactPotency += it.count;
+        if(RESILIENCE_DMG[it.id]) resTotal += RESILIENCE_DMG[it.id];
+        if(STATUS_VALUES[it.id])  statusPresent.add(it.id);
+      }
+    }
+  }
+  // Artifact Potency adds to effective Damage and Healing counts
+  if(dmgCount>0)  dmgCount  += artifactPotency;
+  if(healCount>0) healCount += artifactPotency;
+  return { dmgCount, healCount, resTotal, statusPresent };
+}
+
+function updateTotals() {
+  const { dmgCount, healCount, resTotal, statusPresent } = calcTotals();
+  const cr=getCR();
+  const hasDmg    = dmgCount > 0;
+  const hasHeal   = healCount > 0;
+  const hasRes    = resTotal > 0;
+  const hasStatus = statusPresent.size > 0;
+  document.getElementById('totals-row').classList.toggle('visible', hasDmg||hasHeal||hasRes||hasStatus);
+  document.getElementById('total-dmg-wrap').style.display    = hasDmg    ? 'flex' : 'none';
+  document.getElementById('total-heal-wrap').style.display   = hasHeal   ? 'flex' : 'none';
+  document.getElementById('total-res-wrap').style.display    = hasRes    ? 'flex' : 'none';
+  document.getElementById('total-status-wrap').style.display = hasStatus ? 'flex' : 'none';
+  document.querySelectorAll('.total-divider-dyn').forEach(d=>d.remove());
+  const wrapIds=['total-dmg-wrap','total-heal-wrap','total-res-wrap','total-status-wrap'];
+  const visibleWraps=wrapIds.filter(id=>document.getElementById(id).style.display!=='none');
+  for (let i=0;i<visibleWraps.length-1;i++){
+    const el=document.getElementById(visibleWraps[i]);
+    const div=document.createElement('div');div.className='meta-divider total-divider-dyn';
+    el.insertAdjacentElement('afterend',div);
+  }
+  if(hasDmg){ const g=parseInt(document.getElementById('dmg-grade-select').value,10); document.getElementById('total-dmg').textContent=dmgCount*g; }
+  if(hasHeal){ const resolveGrade=parseInt(document.getElementById('heal-grade-select').value,10); document.getElementById('total-heal').textContent=healCount*resolveGrade; }
+  if(hasRes)  document.getElementById('total-res').textContent=resTotal;
+  if(hasStatus){
+    const wrap=document.getElementById('total-status-wrap'); wrap.innerHTML='';
+    for(const id of [...statusPresent].sort()){
+      const qdef=Q[id]; if(!qdef)continue;
+      const item=document.createElement('div'); item.className='total-item';
+      item.innerHTML=`<span class="total-label">${qdef.name}:</span><span class="total-value status">${STATUS_VALUES[id]*cr}</span>`;
+      wrap.appendChild(item);
+    }
+  }
+}
+
+// ─── State ─────────────────────────────────────────────────────────────────────
+let blocks=[], nextBid=1, nextGid=1;
+let dragId=null, activeBlockId=null;
+let activeFilter='All', searchText='';
+let isDrawerOpen=false, toastTimer=null;
+let undoStack=[], quickStack=false;
+
+function getCR() { return parseInt(document.getElementById('cr-select').value,10); }
+function catClass(c) { return CAT_CSS[c]||''; }
+function isMobile() { return window.innerWidth<700; }
+
+// ─── Toast ─────────────────────────────────────────────────────────────────────
+function showToast(msg,err=false) {
+  const t=document.getElementById('toast'); t.textContent=msg;
+  t.className='toast'+(err?' error':'')+' show';
+  if(toastTimer)clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'),2800);
+}
+
+// ─── Drawer ────────────────────────────────────────────────────────────────────
+function openDrawer()  { isDrawerOpen=true;  document.getElementById('panel-left').classList.add('open');    document.getElementById('drawer-overlay').classList.add('visible'); }
+function closeDrawer() { isDrawerOpen=false; document.getElementById('panel-left').classList.remove('open'); document.getElementById('drawer-overlay').classList.remove('visible'); }
+document.getElementById('fab').addEventListener('click',()=>isDrawerOpen?closeDrawer():openDrawer());
+document.getElementById('drawer-overlay').addEventListener('click',closeDrawer);
+document.getElementById('drawer-handle').addEventListener('click',closeDrawer);
+
+// ─── Undo ──────────────────────────────────────────────────────────────────────
+function snapshot() {
+  undoStack.push(JSON.stringify({blocks,nextBid,nextGid,activeBlockId}));
+  if(undoStack.length>50)undoStack.shift();
+  const btn=document.getElementById('btn-undo'); if(btn)btn.disabled=false;
+  const btnM=document.getElementById('btn-undo-mobile'); if(btnM)btnM.disabled=false;
+}
+function undo() {
+  if(!undoStack.length)return;
+  const state=JSON.parse(undoStack.pop());
+  ({blocks,nextBid,nextGid,activeBlockId}=state);
+  const btn=document.getElementById('btn-undo'); if(btn)btn.disabled=undoStack.length===0;
+  const btnM=document.getElementById('btn-undo-mobile'); if(btnM)btnM.disabled=undoStack.length===0;
+  renderAll();
+}
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();undo();}});
+
+// ─── Quick-stack toggle ────────────────────────────────────────────────────────
+document.getElementById('quick-stack-toggle').addEventListener('click',()=>{
+  quickStack=!quickStack;
+  document.getElementById('quick-stack-toggle').classList.toggle('on',quickStack);
+});
+
+// ─── Balancer toggle ───────────────────────────────────────────────────────────
+// ─── Stack/New dialog ──────────────────────────────────────────────────────────
+function showStackDialog(qualityName, options) {
+  const overlay=document.getElementById('stack-dialog-overlay');
+  document.getElementById('stack-dialog-title').textContent=qualityName;
+  document.getElementById('stack-dialog-sub').textContent='This quality already exists. Choose what to do:';
+  const opts=document.getElementById('stack-dialog-opts'); opts.innerHTML='';
+  for (const o of options) {
+    const btn=document.createElement('button'); btn.className='stack-opt';
+    btn.innerHTML=`<span class="stack-opt-icon">${o.icon}</span><div class="stack-opt-text"><div class="stack-opt-label">${o.label}</div><div class="stack-opt-desc">${o.desc}</div></div>`;
+    btn.addEventListener('click',()=>{hideStackDialog();o.action();});
+    opts.appendChild(btn);
+  }
+  overlay.classList.add('visible');
+}
+function hideStackDialog() { document.getElementById('stack-dialog-overlay').classList.remove('visible'); }
+document.getElementById('stack-dialog-cancel').addEventListener('click',hideStackDialog);
+document.getElementById('stack-dialog-overlay').addEventListener('click',e=>{if(e.target===e.currentTarget)hideStackDialog();});
+
+// ─── Attribute picker dialog ───────────────────────────────────────────────────
+function showAttrDialog(qid, bid, usedAttrs, onPick) {
+  const qdef=Q[qid];
+  document.getElementById('attr-dialog-title').textContent=`Choose Attribute — ${qdef.name}`;
+  document.getElementById('attr-dialog-sub').textContent=usedAttrs.length
+    ?`Already used: ${usedAttrs.join(', ')}. Pick a different attribute.`
+    :'Choose one attribute. Each instance must target a different one.';
+  const opts=document.getElementById('attr-dialog-opts'); opts.innerHTML='';
+  const available=ATTRIBUTES.filter(a=>!usedAttrs.includes(a));
+  for (const attr of available) {
+    const btn=document.createElement('button'); btn.className='stack-opt';
+    btn.innerHTML=`<span class="stack-opt-icon">◈</span><div class="stack-opt-text"><div class="stack-opt-label">${attr}</div></div>`;
+    btn.addEventListener('click',()=>{
+      hideAttrDialog();
+      if (onPick){onPick(attr);return;}
+      snapshot();
+      const b=blocks.find(x=>x.bid===bid);
+      if(b)b.groups.push({gid:nextGid++,items:[{id:qid,count:1,attr}]});
+      renderAll();
+    });
+    opts.appendChild(btn);
+  }
+  document.getElementById('attr-dialog-overlay').classList.add('visible');
+}
+function hideAttrDialog() { document.getElementById('attr-dialog-overlay').classList.remove('visible'); }
+document.getElementById('attr-dialog-cancel').addEventListener('click',hideAttrDialog);
+document.getElementById('attr-dialog-overlay').addEventListener('click',e=>{if(e.target===e.currentTarget)hideAttrDialog();});
+
+// ─── Contagious condition picker ───────────────────────────────────────────────
+function getConditionsInAbility() {
+  const found=[];
+  for (const b of blocks) for (const g of b.groups) for (const it of g.items)
+    if(Q[it.id]?.cat==='Condition') found.push(it);
+  return found;
+}
+
+function showContagiousDialog(bid) {
+  const conditions=getConditionsInAbility();
+  if(!conditions.length){ showToast('Add a Condition to the ability first, then add Contagious.',true); return; }
+  const opts=document.getElementById('contagious-dialog-opts'); opts.innerHTML='';
+  for (const it of conditions) {
+    const qdef=Q[it.id]; if(!qdef)continue;
+    const btn=document.createElement('button'); btn.className='stack-opt';
+    btn.innerHTML=`<span class="stack-opt-icon" style="font-size:11px;font-weight:700;background:color-mix(in srgb,#b5590c 12%,#fff);border-radius:6px;padding:3px 7px;color:#b5590c;">${qdef.name.slice(0,4).toUpperCase()}</span><div class="stack-opt-text"><div class="stack-opt-label">${qdef.name}</div><div class="stack-opt-desc">Contagious spreads this Condition</div></div>`;
+    btn.addEventListener('click',()=>{
+      hideContagiousDialog();
+      snapshot();
+      const b=blocks.find(x=>x.bid===bid);
+      if(b) b.groups.push({gid:nextGid++,items:[{id:'contagious',count:1,linkedCondition:it.id}]});
+      renderAll();
+    });
+    opts.appendChild(btn);
+  }
+  document.getElementById('contagious-dialog-overlay').classList.add('visible');
+}
+function hideContagiousDialog() { document.getElementById('contagious-dialog-overlay').classList.remove('visible'); }
+document.getElementById('contagious-dialog-cancel').addEventListener('click',hideContagiousDialog);
+document.getElementById('contagious-dialog-overlay').addEventListener('click',e=>{if(e.target===e.currentTarget)hideContagiousDialog();});
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+function globalCount(id) {
+  let n=0;
+  for (const b of blocks) {
+    if(b.targetId===id)n+=(b.targetCount||1);
+    if(b.rangeId===id)n++;
+    for (const g of b.groups) {
+      for (const it of g.items) if(it.id===id)n+=it.count;
+    }
+  }
+  return n;
+}
+
+// Count distinct quality IDs in a given category across ALL blocks
+function globalCatCount(cat) {
+  const seen=new Set();
+  for (const b of blocks) {
+    if(b.targetId&&Q[b.targetId]?.cat===cat)seen.add(b.targetId);
+    if(b.rangeId&&Q[b.rangeId]?.cat===cat)seen.add(b.rangeId);
+    for (const g of b.groups) for (const it of g.items) { if(Q[it.id]?.cat===cat)seen.add(it.id); }
+  }
+  return seen.size;
+}
+
+function blockPhase(b) { if(!b.targetId)return'target'; if(!b.rangeId)return'range'; return'effects'; }
+
+function flawBudgetOk(qdef) {
+  const {baseCost,flawCost}=calcCosts();
+  const max=Math.round(baseCost*0.333);
+  if(flawCost+Math.abs(qdef.cost)>max){showToast(`Flaw budget exceeded. Max: ${max} (33% of ${baseCost}).`,true);return false;}
+  return true;
+}
+
+function canAddToBlock(qdef,bid) {
+  if(qdef.flaw&&!flawBudgetOk(qdef))return false;
+  const cr=getCR(), b=blocks.find(x=>x.bid===bid);
+  if(qdef.cat==='Target'){
+    if(qdef.id==='single'&&b?.targetId==='single'){showToast('Only one Single target per block.',true);return false;}
+    if((qdef.id==='t-size'||qdef.id==='o-size')&&b?.targetId===qdef.id&&(b.targetCount||1)>=5){showToast('Maximum size (Huge) reached.',true);return false;}
+    if(qdef.id==='area'&&b?.targetId==='area'&&(b.targetCount||1)>=5){showToast('Area maximum is 5.',true);return false;}
+    if(globalCount(qdef.id)>=cr){showToast(`CR limit reached for ${qdef.name}.`,true);return false;}
+    return true;
+  }
+  if(qdef.cat==='Range'){if(b?.rangeId){showToast('Only one Range per block.',true);return false;}return true;}
+  if(qdef.flaw)return true;
+  // Status Effects and Conditions: CR limit on distinct types
+  if(qdef.cat==='Status'||qdef.cat==='Condition'){
+    // noStack:true — one per ability
+    if(globalCount(qdef.id)>0){showToast(`${qdef.name} can only be added once per ability.`,true);return false;}
+    // CR limit on total distinct Status or Condition qualities
+    if(globalCatCount(qdef.cat)>=cr){showToast(`CR limit reached for ${qdef.cat} qualities (max ${cr}).`,true);return false;}
+    return true;
+  }
+  // noStack qualities: one per ability
+  if(qdef.noStack&&globalCount(qdef.id)>0){
+    showToast(`${qdef.name} can only be added once per ability.`,true);return false;
+  }
+  // All others: CR limit on count
+  if(globalCount(qdef.id)>=cr){showToast(`CR limit reached for ${qdef.name}.`,true);return false;}
+  return true;
+}
+
+// ─── Cost ──────────────────────────────────────────────────────────────────────
+function calcCosts() {
+  let baseCost=0, flawCost=0;
+  for (const b of blocks) {
+    if(b.targetId)baseCost+=Q[b.targetId].cost*(b.targetCount||1);
+    if(b.rangeId)baseCost+=Q[b.rangeId].cost;
+    for (const g of b.groups) {
+      for (const it of g.items) {
+        const qd=Q[it.id]; if(!qd)continue;
+        qd.flaw?flawCost+=Math.abs(qd.cost)*it.count:baseCost+=qd.cost*it.count;
+      }
+    }
+  }
+  return {baseCost,flawCost,total:baseCost-flawCost};
+}
+
+// ─── Mutations ─────────────────────────────────────────────────────────────────
+function addToBlock(bid,qid) {
+  const b=blocks.find(x=>x.bid===bid), qdef=Q[qid];
+  if(!b||!qdef)return;
+  const phase=blockPhase(b);
+  if(phase==='target'&&qdef.cat!=='Target'){showToast('Choose a Target quality first.',true);return;}
+
+
+
+  // Contagious: requires a Condition, shows picker dialog
+  if(qdef.requiresCondition){
+    if(!canAddToBlock(qdef,bid))return;
+    if(isMobile())closeDrawer();
+    showContagiousDialog(bid);
+    return;
+  }
+
+  if(!canAddToBlock(qdef,bid))return;
+
+  if(qdef.cat==='Target'){
+    if(!b.targetId){b.targetId=qid;b.targetCount=1;}
+    else if(b.targetId===qid&&qid!=='single')b.targetCount++;
+    else{showToast('Only one Target type per block.',true);return;}
+    snapshot();renderAll();return;
+  }
+  if(qdef.cat==='Range'){snapshot();b.rangeId=qid;renderAll();return;}
+
+  // Attribute picker for Burden/Boost — multiple allowed up to CR, each with a unique attribute
+  if(qdef.requiresAttr){
+    const usedAttrs=[];
+    for(const bl of blocks)for(const g of bl.groups)for(const it of g.items)if(it.id===qid&&it.attr)usedAttrs.push(it.attr);
+    const cr=getCR();
+    if(usedAttrs.length>=cr){showToast(`CR limit reached for ${qdef.name} (max ${cr}).`,true);return;}
+    if(usedAttrs.length>=ATTRIBUTES.length){showToast(`All attributes already used for ${qdef.name}.`,true);return;}
+    if(isMobile())closeDrawer();
+    showAttrDialog(qid,bid,usedAttrs);
+    return;
+  }
+
+  // Check if exists elsewhere (for stackable qualities and dialog)
+  const existingGroups=[];
+  for(const bl of blocks)for(const g of bl.groups){
+    const it=g.items.find(x=>x.id===qid);if(it)existingGroups.push({g,it});
+  }
+
+  if(existingGroups.length>0&&!qdef.noStack){
+    if(quickStack){snapshot();existingGroups[0].it.count++;renderAll();return;}
+    const opts=existingGroups.map(({it})=>({
+      icon:'＋',label:`Stack onto ${qdef.name}×${it.count}`,desc:`Increase to ×${it.count+1}`,
+      action:()=>{snapshot();it.count++;renderAll();}
+    }));
+    opts.push({icon:'◈',label:`Add new ${qdef.name}`,desc:'Create a separate instance',
+      action:()=>{snapshot();b.groups.push({gid:nextGid++,items:[{id:qid,count:1}]});renderAll();}
+    });
+    if(isMobile())closeDrawer();
+    showStackDialog(qdef.name,opts);return;
+  }
+
+  snapshot();
+  b.groups.push({gid:nextGid++,items:[{id:qid,count:1}]});
+  renderAll();
+}
+
+function decrementTarget(bid) { const b=blocks.find(x=>x.bid===bid);if(!b||!b.targetId)return;snapshot();b.targetCount=(b.targetCount||1)-1;if(b.targetCount<=0){b.targetId=null;b.targetCount=0;b.rangeId=null;}renderAll(); }
+function removeRangeFromBlock(bid) { const b=blocks.find(x=>x.bid===bid);if(b){snapshot();b.rangeId=null;renderAll();} }
+function removeGroup(bid,gid) { const b=blocks.find(x=>x.bid===bid);if(b){snapshot();b.groups=b.groups.filter(x=>x.gid!==gid);renderAll();} }
+function removeBlock(bid) { snapshot();blocks=blocks.filter(x=>x.bid!==bid);renderAll(); }
+function addCompoundBlock() { snapshot();blocks.push({bid:nextBid++,isCompound:true,targetId:null,targetCount:0,rangeId:null,groups:[]});if(isMobile())showToast('Compound block added.');renderAll(); }
+function clearAll() { snapshot();blocks=[{bid:nextBid++,isCompound:false,targetId:null,targetCount:0,rangeId:null,groups:[]}];activeBlockId=null;renderAll(); }
+function setActiveBlock(bid) { activeBlockId=bid;renderAll(); }
+
+// ─── Chip ──────────────────────────────────────────────────────────────────────
+function makeChip(id, count, extraClass, onRemove, onAdd, attr, linkedCondition) {
+  const qdef=Q[id]; if(!qdef)return document.createTextNode('');
+  const chip=document.createElement('div');
+  chip.className=`q-chip ${catClass(qdef.cat)}${extraClass?' '+extraClass:''}`;
+
+  // Size tier label is shown on target chip, not here
+  let tierStr='';
+
+  const stackStr=count>1?`<span class="chip-stack">${count}×${qdef.cost}</span>`:'';
+  const attrStr=attr?`<span class="chip-attr">${attr}</span>`:'';
+  const linkStr=linkedCondition&&Q[linkedCondition]?`<span class="chip-link-tag">→ ${Q[linkedCondition].name}</span>`:'';
+  const showAdd=onAdd&&!qdef.noStack;
+  chip.innerHTML=`<span class="chip-name">${qdef.name}</span>${attrStr}${tierStr}${linkStr}${stackStr}${showAdd?`<span class="chip-add" role="button">＋</span>`:''}${onRemove?`<span class="chip-remove" role="button">−</span>`:''}`;
+  if(showAdd)chip.querySelector('.chip-add').addEventListener('click',e=>{e.stopPropagation();snapshot();onAdd();});
+  if(onRemove)chip.querySelector('.chip-remove').addEventListener('click',e=>{e.stopPropagation();snapshot();onRemove();});
+  return chip;
+}
+
+// ─── Render ────────────────────────────────────────────────────────────────────
+function renderAll() {
+  const area=document.getElementById('builder-area'); area.innerHTML='';
+  const blockParts=[];
+  if(activeBlockId&&!blocks.find(b=>b.bid===activeBlockId))activeBlockId=null;
+  if(!activeBlockId&&blocks.length)activeBlockId=blocks[0].bid;
+
+  for (const b of blocks) {
+    const summaryParts=[];
+    const phase=blockPhase(b);
+    const blockDiv=document.createElement('div');
+    blockDiv.className='target-block'+(b.targetId?' has-target':'')+(b.bid===activeBlockId?' active-block':'');
+    blockDiv.dataset.bid=b.bid;
+    blockDiv.addEventListener('click',e=>{
+      if(e.target.closest('.chip-remove,.group-delete,.block-delete,.q-chip,.q-group'))return;
+      setActiveBlock(b.bid);
+    });
+
+    // Header — includes Effective Range if a range is set
+    const hdr=document.createElement('div');hdr.className='block-header';
+    const lbl=document.createElement('span');lbl.className='block-label'+(b.isCompound?' compound':'');
+    lbl.textContent=b.isCompound?'⊕ Compound Target':'◈ Primary Target';hdr.appendChild(lbl);
+    if(b.bid===activeBlockId){const badge=document.createElement('span');badge.className='block-active-badge';badge.textContent='ACTIVE';hdr.appendChild(badge);}
+    if(b.rangeId&&RANGE_DESC[b.rangeId]){
+      const rangeTag=document.createElement('span');
+      rangeTag.className='block-range-tag';
+      rangeTag.textContent=`Effective Range: ${RANGE_DESC[b.rangeId]}`;
+      hdr.appendChild(rangeTag);
+    }
+    if(b.isCompound){const del=document.createElement('span');del.className='block-delete';del.textContent='✕';del.addEventListener('click',e=>{e.stopPropagation();removeBlock(b.bid);});hdr.appendChild(del);}
+    blockDiv.appendChild(hdr);
+
+    // Target row (own row)
+    if(b.targetId){
+      const tRow=document.createElement('div');tRow.className='q-group';
+      const tq=Q[b.targetId];const tChip=document.createElement('div');tChip.className=`q-chip ${catClass(tq.cat)}`;
+      const ss=(b.targetCount||1)>1?`<span class="chip-stack">${b.targetCount}×${tq.cost}</span>`:'';
+      const tCanAdd=tq.id!=='single';
+      const tCount=b.targetCount||1;
+      const tTierTag=(tq.id==='t-size'&&tCount<=5)?`<span class="chip-attr">${T_TIERS[tCount]}</span>`
+                    :(tq.id==='o-size'&&tCount<=5)?`<span class="chip-attr">${O_TIERS[tCount]}</span>`:'';
+      tChip.innerHTML=`<span class="chip-name">${tq.name}</span>${tTierTag}${ss}${tCanAdd?'<span class="chip-add" role="button">＋</span>':''}<span class="chip-remove" role="button">−</span>`;
+      if(tCanAdd)tChip.querySelector('.chip-add').addEventListener('click',e=>{e.stopPropagation();const maxCount=(tq.id==='t-size'||tq.id==='o-size')?5:Infinity;if((b.targetCount||1)>=maxCount){showToast('Maximum size (Huge) reached.',true);return;}if(canAddToBlock(tq,b.bid)){snapshot();b.targetCount++;}renderAll();});
+      tChip.querySelector('.chip-remove').addEventListener('click',e=>{e.stopPropagation();snapshot();decrementTarget(b.bid);});
+      tRow.appendChild(tChip);
+      const tgd=document.createElement('span');tgd.className='group-delete';tgd.textContent='✕';tgd.addEventListener('click',e=>{e.stopPropagation();snapshot();b.targetId=null;b.targetCount=0;b.rangeId=null;renderAll();});tRow.appendChild(tgd);
+      blockDiv.appendChild(tRow);
+      summaryParts.push(`${tq.name}${(b.targetCount||1)>1?` ×${b.targetCount}`:''}`);
+    }
+
+    // Range row (own row, only if set)
+    if(b.rangeId){
+      const rRow=document.createElement('div');rRow.className='q-group';
+      const rq=Q[b.rangeId];const rChip=document.createElement('div');rChip.className=`q-chip ${catClass(rq.cat)}`;
+      rChip.innerHTML=`<span class="chip-name">${rq.name}</span><span class="chip-remove" role="button">−</span>`;
+      rChip.querySelector('.chip-remove').addEventListener('click',e=>{e.stopPropagation();removeRangeFromBlock(b.bid);});
+      rRow.appendChild(rChip);
+      const rgd=document.createElement('span');rgd.className='group-delete';rgd.textContent='✕';rgd.addEventListener('click',e=>{e.stopPropagation();removeRangeFromBlock(b.bid);});rRow.appendChild(rgd);
+      blockDiv.appendChild(rRow);
+      summaryParts.push(rq.name);
+    }
+
+    if(phase!=='effects'){const ph=document.createElement('div');ph.className='block-phase';ph.textContent=phase==='target'?'← Tap a Target quality first':'← Tap a Range quality, or add an effect quality';blockDiv.appendChild(ph);}
+
+
+    // Effect groups — render in two passes so terrain/obstacle sections always appear last
+    // and are never interleaved with regular qualities
+    const isTEGroup=g=>{ const cat=Q[g.items?.[0]?.id]?.cat; return cat==='Terrain Effect'||cat==='Terrain'; };
+    const isOEGroup=g=>{ const cat=Q[g.items?.[0]?.id]?.cat; return cat==='Obstacle Effect'||cat==='Obstacle'; };
+    const regularGroups=b.groups.filter(g=>!isTEGroup(g)&&!isOEGroup(g));
+    const terrainGroups=b.groups.filter(g=>isTEGroup(g));
+    const obstacleGroups=b.groups.filter(g=>isOEGroup(g));
+
+    const renderGroup=(g)=>{
+      const gDiv=document.createElement('div');
+      const hasContagiousLink=g.items?.some(it=>it.id==='contagious'&&it.linkedCondition);
+      gDiv.className='q-group'+(hasContagiousLink?' has-contagious-link':'');
+      const handle=document.createElement('span');handle.className='group-drag-handle';handle.textContent='⠿';handle.title='Drag to reorder';handle.draggable=true;
+      handle.addEventListener('dragstart',e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('reorder-gid',String(g.gid));e.dataTransfer.setData('reorder-bid',String(b.bid));setTimeout(()=>gDiv.classList.add('dragging-group'),0);});
+      handle.addEventListener('dragend',()=>gDiv.classList.remove('dragging-group'));
+      gDiv.insertBefore(handle,gDiv.firstChild);
+      gDiv.addEventListener('dragover',e=>{if(!e.dataTransfer.types.includes('reorder-gid'))return;e.preventDefault();e.stopPropagation();const rect=gDiv.getBoundingClientRect();gDiv.classList.remove('drop-above','drop-below');gDiv.classList.add(e.clientY<rect.top+rect.height/2?'drop-above':'drop-below');});
+      gDiv.addEventListener('dragleave',()=>gDiv.classList.remove('drop-above','drop-below'));
+      gDiv.addEventListener('drop',e=>{
+        if(!e.dataTransfer.types.includes('reorder-gid'))return;
+        e.preventDefault();e.stopPropagation();gDiv.classList.remove('drop-above','drop-below');
+        const fromGid=parseInt(e.dataTransfer.getData('reorder-gid'));const fromBid=parseInt(e.dataTransfer.getData('reorder-bid'));
+        if(fromGid===g.gid)return;
+        const srcBlock=blocks.find(x=>x.bid===fromBid);const dstBlock=blocks.find(x=>x.bid===b.bid);if(!srcBlock||!dstBlock)return;
+        const srcIdx=srcBlock.groups.findIndex(x=>x.gid===fromGid);const dstIdx=dstBlock.groups.findIndex(x=>x.gid===g.gid);if(srcIdx<0||dstIdx<0)return;
+        snapshot();const[moved]=srcBlock.groups.splice(srcIdx,1);
+        const rect=gDiv.getBoundingClientRect();const insertAfter=e.clientY>=(rect.top+rect.height/2);
+        const finalIdx=dstBlock.groups.findIndex(x=>x.gid===g.gid);
+        dstBlock.groups.splice(insertAfter?finalIdx+1:finalIdx,0,moved);renderAll();
+      });
+      for (const it of g.items) {
+        gDiv.appendChild(makeChip(it.id,it.count,null,
+          ()=>{it.count--;if(it.count<=0){g.items=g.items.filter(x=>x.id!==it.id);}if(g.items.length===0)b.groups=b.groups.filter(x=>x.gid!==g.gid);renderAll();},
+          ()=>{if(!canAddToBlock(Q[it.id],b.bid))return;it.count++;renderAll();},
+          it.attr||null, it.linkedCondition||null
+        ));
+        const qd=Q[it.id];
+        if(qd){
+          let label=qd.name+(it.count>1?` ×${it.count}`:'')+(it.attr?` [${it.attr}]`:'');
+          if(it.linkedCondition&&Q[it.linkedCondition])label+=` → ${Q[it.linkedCondition].name}`;
+          summaryParts.push(label);
+        }
+      }
+      const gDel=document.createElement('span');gDel.className='group-delete';gDel.textContent='✕';gDel.addEventListener('click',e=>{e.stopPropagation();removeGroup(b.bid,g.gid);});gDiv.appendChild(gDel);
+      blockDiv.appendChild(gDiv);
+    };
+
+    for(const g of regularGroups) renderGroup(g);
+
+    if(terrainGroups.length>0){
+      const lbl=document.createElement('div');lbl.className='effect-section-label cat-terrain';lbl.textContent='Terrain';lbl.style.cssText='color:var(--cat);width:100%;padding:4px 2px 0;';blockDiv.appendChild(lbl);
+      for(const g of terrainGroups) renderGroup(g);
+    }
+    if(obstacleGroups.length>0){
+      const lbl=document.createElement('div');lbl.className='effect-section-label cat-obstacle';lbl.textContent='Obstacle';lbl.style.cssText='color:var(--cat);width:100%;padding:4px 2px 0;';blockDiv.appendChild(lbl);
+      for(const g of obstacleGroups) renderGroup(g);
+    }
+
+    // Block drag/drop
+    blockDiv.addEventListener('dragover',e=>{if(!e.dataTransfer.types.includes('reorder-gid')){e.preventDefault();blockDiv.classList.add('drag-over');}});
+    blockDiv.addEventListener('dragleave',e=>{if(!blockDiv.contains(e.relatedTarget))blockDiv.classList.remove('drag-over');});
+    blockDiv.addEventListener('drop',e=>{
+      blockDiv.classList.remove('drag-over');if(e.dataTransfer.types.includes('reorder-gid'))return;
+      e.preventDefault();if(dragId){addToBlock(b.bid,dragId);dragId=null;}
+    });
+    area.appendChild(blockDiv);
+    blockParts.push(summaryParts.join(' · '));
+  }
+
+  const {baseCost,flawCost,total}=calcCosts();
+  document.getElementById('ap-total').textContent=total;
+  document.getElementById('ap-total').className='ap-value'+(total<0?' negative':'');
+  const flawMax=Math.round(baseCost*0.333);
+  document.getElementById('flaw-used').textContent=flawCost;
+  document.getElementById('flaw-max').textContent=flawMax;
+  document.getElementById('flaw-budget').className='flaw-budget'+(flawCost>flawMax?' over':'');
+  document.getElementById('breakdown').textContent=blockParts.filter(Boolean).join(' | ')||'No qualities added yet.';
+  updateTotals();
+}
+
+// ─── Bank render ───────────────────────────────────────────────────────────────
+function renderBank() {
+  const list=document.getElementById('quality-list');
+  const s=searchText.toLowerCase();
+  const filtered=QUALITIES.filter(q=>
+    (!s||q.name.toLowerCase().includes(s)||q.cat.toLowerCase().includes(s))&&
+    (activeFilter==='All'||q.cat===activeFilter)
+  );
+  if(!filtered.length){list.innerHTML='<div class="no-results">No qualities match.</div>';return;}
+  const byCat={};filtered.forEach(q=>{(byCat[q.cat]=byCat[q.cat]||[]).push(q);});
+  list.innerHTML=Object.entries(byCat).map(([cat,items])=>`
+    <div class="category-group">
+      <div class="category-label">${cat}</div>
+      ${items.map(q=>`
+        <div class="quality-card ${catClass(q.cat)}" draggable="true" data-id="${q.id}" role="button" aria-label="Add ${q.name}">
+          <div class="q-cat-dot" style="background:var(--cat)"></div>
+          <span class="q-name">${q.name}</span>
+          <span class="q-cost ${q.cost<0?'negative':'positive'}">${q.cost>0?'+':''}${q.cost} pts</span>
+        </div>`).join('')}
+    </div>`).join('');
+
+  list.querySelectorAll('.quality-card').forEach(card=>{
+    card.addEventListener('dragstart',e=>{dragId=card.dataset.id;card.classList.add('dragging');e.dataTransfer.effectAllowed='copy';});
+    card.addEventListener('dragend',()=>card.classList.remove('dragging'));
+    card.addEventListener('click',()=>{
+      const bid=activeBlockId||(blocks[blocks.length-1]?.bid);
+      if(bid!=null)addToBlock(bid,card.dataset.id);
+      if(isMobile())closeDrawer();
+    });
+  });
+}
+
+// ─── Export ────────────────────────────────────────────────────────────────────
+function exportAbility() {
+  const name=document.getElementById('ability-name').value||'Unnamed Ability';
+  const cr=getCR();const{baseCost,flawCost,total}=calcCosts();const lines=[];
+  for(const b of blocks){
+    if(b.isCompound)lines.push('');
+    if(b.targetId){const tq=Q[b.targetId];lines.push(`  + ${tq.name} (${tq.cost}×${b.targetCount||1})`);}
+    if(b.rangeId){const rq=Q[b.rangeId];lines.push(`    + ${rq.name} (${rq.cost}×1)`);}
+    for(const g of b.groups){
+      for(const it of g.items){
+        const qd=Q[it.id];if(!qd)continue;
+        lines.push(`    ${qd.flaw?'*':'+'} ${qd.name}${it.attr?` [${it.attr}]`:''}${it.linkedCondition&&Q[it.linkedCondition]?` → ${Q[it.linkedCondition].name}`:''} (${qd.cost}×${it.count})`);
+      }
+    }
+  }
+  const flawMax=Math.round(baseCost*0.333);
+  const{dmgCount,healCount,resTotal}=calcTotals();
+  const dmgGrade=parseInt(document.getElementById('dmg-grade-select').value,10);
+  const totalLines=[];
+  if(dmgCount>0)totalLines.push(`Damage: ${dmgCount*dmgGrade} (${dmgCount} × grade ${dmgGrade})`);
+  const healGrade=parseInt(document.getElementById('heal-grade-select').value,10);
+  if(healCount>0)totalLines.push(`Healing: ${healCount*healGrade} (${healCount} × Resolve ${healGrade})`);
+  if(resTotal>0)totalLines.push(`Resilience Damage: ${resTotal}`);
+  const blob=new Blob([
+    `Ability: ${name}\nCrown Rank: CR ${cr}\n`
+    +`Base Cost: ${baseCost}  Flaw Reduction: ${flawCost} (max ${flawMax})  Total: ${total}\n`
+    +(totalLines.length?totalLines.join('  ·  ')+'\n':'')
+    +'\n'+lines.join('\n')
+  ],{type:'text/plain'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${name.replace(/\s+/g,'_')}.txt`;a.click();
+}
+
+// ─── Saved abilities ───────────────────────────────────────────────────────────
+const SAVE_KEY='exemplar-saved-abilities';
+function getSaved(){try{return JSON.parse(localStorage.getItem(SAVE_KEY)||'[]');}catch{return[];}}
+
+function saveAbility(){
+  const name=document.getElementById('ability-name').value.trim()||'Unnamed Ability';
+  const{total}=calcCosts();const{dmgCount,healCount,resTotal}=calcTotals();const cr=getCR();
+  const dmgGrade=parseInt(document.getElementById('dmg-grade-select').value,10);
+  const healGrade=parseInt(document.getElementById('heal-grade-select').value,10);
+  const dmgTotal=dmgCount>0?dmgCount*dmgGrade:null;
+  const healTotal=healCount>0?healCount*healGrade:null;
+  const saved=getSaved();const idx=saved.findIndex(s=>s.name===name);
+  const entry={name,total,dmgTotal,healTotal,resTotal:resTotal||null,dmgGrade,healGrade,blocks:JSON.parse(JSON.stringify(blocks)),nextBid,nextGid,cr,ts:Date.now()};
+  if(idx>=0)saved[idx]=entry;else saved.unshift(entry);
+  localStorage.setItem(SAVE_KEY,JSON.stringify(saved));
+  showToast(`Saved "${name}".`);renderSavedList();
+}
+
+function loadAbility(entry){
+  snapshot();
+  blocks=JSON.parse(JSON.stringify(entry.blocks));
+  nextBid=entry.nextBid;nextGid=entry.nextGid;
+  document.getElementById('ability-name').value=entry.name;
+  document.getElementById('cr-select').value=String(entry.cr||1);
+  if(entry.dmgGrade)document.getElementById('dmg-grade-select').value=String(entry.dmgGrade);
+  if(entry.healGrade)document.getElementById('heal-grade-select').value=String(entry.healGrade);
+  activeBlockId=blocks[0]?.bid||null;
+  renderAll();showToast(`Loaded "${entry.name}".`);
+}
+
+function deleteSaved(name){
+  const saved=getSaved().filter(s=>s.name!==name);
+  localStorage.setItem(SAVE_KEY,JSON.stringify(saved));renderSavedList();
+}
+
+function renderSavedList(){
+  const list=document.getElementById('saved-list');const saved=getSaved();
+  if(!saved.length){list.innerHTML='<div class="saved-empty">No saved abilities yet.</div>';return;}
+  list.innerHTML='';
+  for(const entry of saved){
+    const row=document.createElement('div');row.className='saved-item';
+    const nm=document.createElement('span');nm.className='saved-item-name';nm.textContent=entry.name;
+    nm.addEventListener('click',()=>loadAbility(entry));
+    const statParts=[`${entry.total} pts`];
+    if(entry.dmgTotal!=null)statParts.push(`${entry.dmgTotal} dmg`);
+    if(entry.healTotal!=null)statParts.push(`${entry.healTotal} heal`);
+    if(entry.resTotal!=null)statParts.push(`${entry.resTotal} res`);
+    const pts=document.createElement('span');pts.className='saved-item-pts';pts.textContent=statParts.join(' · ');
+    const del=document.createElement('span');del.className='saved-item-del';del.textContent='✕';
+    del.addEventListener('click',e=>{e.stopPropagation();deleteSaved(entry.name);});
+    row.appendChild(nm);row.appendChild(pts);row.appendChild(del);list.appendChild(row);
+  }
+}
+
+// ─── Filters ───────────────────────────────────────────────────────────────────
+const filterRow=document.getElementById('filter-row');
+const CAT_COLORS={Target:'#1d9e75',Range:'#378add',Potency:'#d85a30',Manipulation:'#ba7517',Modifier:'#7f77dd',Animation:'#d4537e',Status:'#639922',Condition:'#b5590c',Design:'#378add',Flaw:'#e24b4a',Terrain:'#1a7a5e','Terrain Effect':'#0f5c45',Obstacle:'#6b4a9e','Obstacle Effect':'#4e2d82'};
+['All',...CATEGORIES].forEach(cat=>{
+  const btn=document.createElement('button');btn.className='filter-btn'+(cat==='All'?' active':'');
+  const dot=CAT_COLORS[cat]?`<span class="filter-dot" style="background:${CAT_COLORS[cat]}"></span>`:'';
+  btn.innerHTML=`${dot}${cat}`;
+  btn.addEventListener('click',()=>{activeFilter=cat;document.querySelectorAll('.filter-btn').forEach(b=>b.classList.remove('active'));btn.classList.add('active');renderBank();});
+  filterRow.appendChild(btn);
+});
+document.getElementById('search').addEventListener('input',e=>{searchText=e.target.value;renderBank();});
+
+document.getElementById('cr-select').addEventListener('change',()=>{
+  const cr=getCR();let changed=false;
+  for(const b of blocks){
+    for(const g of b.groups){
+      for(const it of g.items){
+        const qd=Q[it.id];
+        if(qd&&!qd.flaw&&!qd.noStack&&it.count>cr){it.count=cr;changed=true;}
+      }
+      g.items=g.items.filter(it=>it.count>0);
+    }
+    b.groups=b.groups.filter(g=>g.items.length>0);
+  }
+  if(changed)showToast(`Qualities reduced to match CR ${cr}.`);
+  renderAll();
+});
+
+document.getElementById('dmg-grade-select').addEventListener('change',updateTotals);
+document.getElementById('heal-grade-select').addEventListener('change',updateTotals);
+
+// ─── Tab switching ─────────────────────────────────────────────────────────────
+function switchTab(name) {
+  document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('panel-'+name).classList.add('active');
+  document.getElementById('tab-'+name).classList.add('active');
+}
+
+// ─── Stance Builder ────────────────────────────────────────────────────────────
+
+const ADDITIVE_GAINS = [
+  { id:'add-brazen',      name:'Brazen',      desc:'Add one target to Provoke and Surge.' },
+  { id:'add-corrective',  name:'Corrective',  desc:'If you did not move last round, gain +1 to your ranged accuracy rolls.' },
+  { id:'add-cunning',     name:'Cunning',      desc:'Add 5 feet to Disengage and Adjust range.' },
+  { id:'add-decisive',    name:'Decisive',     desc:'Add your CR as damage to outgoing ranged damage.' },
+  { id:'add-enduring',    name:'Enduring',     desc:'Add your CR to your Active Defense values.' },
+  { id:'add-instructive', name:'Instructive',  desc:'Once per round, sacrifice your movement to grant the same amount to an ally within 30 feet.' },
+  { id:'add-intrusive',   name:'Intrusive',    desc:'Add 5 feet to Intervene and Takedown range.' },
+  { id:'add-nimble',      name:'Nimble',       desc:'Gain 5 feet of movement.' },
+  { id:'add-patient',     name:'Patient',      desc:'Subtract one from your Initiative Score.' },
+  { id:'add-restless',    name:'Restless',     desc:'Add one to your Initiative Score.' },
+  { id:'add-spirited',    name:'Spirited',     desc:'Once per round, recover Vitality equal to CR when you spend RP.' },
+  { id:'add-spiritual',   name:'Spiritual',    desc:'Add your CR to outgoing healing from actions and abilities.' },
+  { id:'add-tough',       name:'Tough',        desc:'Add one to your damage reduction.' },
+  { id:'add-tranquil',    name:'Tranquil',     desc:'If you did not move last round, gain +1 to your melee accuracy rolls.' },
+  { id:'add-vicious',     name:'Vicious',      desc:'Add your CR as damage to outgoing melee damage.' },
+];
+
+// State
+let additiveState = {}; // { id: count }
+
+function getStanceCR() { return parseInt(document.getElementById('stance-cr-select').value,10); }
+
+function calcStanceCosts() {
+  let buildCost = 0;
+  for (const g of ADDITIVE_GAINS) {
+    buildCost += additiveState[g.id] || 0;
+  }
+  return { buildCost };
+}
+
+function renderStanceCosts() {
+  const { buildCost } = calcStanceCosts();
+  document.getElementById('stance-build-cost').textContent = buildCost;
+  renderStanceBreakdown();
+}
+
+function renderStanceBreakdown() {
+  const parts = [];
+  for (const g of ADDITIVE_GAINS) {
+    const count = additiveState[g.id] || 0;
+    if (count > 0) parts.push(`${g.name} ×${count}`);
+  }
+  document.getElementById('stance-breakdown').textContent = parts.length ? parts.join(' · ') : 'No qualities selected yet.';
+}
+
+function renderAdditiveGains() {
+  const cr = getStanceCR();
+  const grid = document.getElementById('additive-gain-grid');
+  grid.innerHTML = '';
+  for (const g of ADDITIVE_GAINS) {
+    const count = additiveState[g.id] || 0;
+    const row = document.createElement('div');
+    row.className = 'gain-row' + (count > 0 ? ' has-count' : '');
+    row.innerHTML = `
+      <div class="gain-name-wrap">
+        <div class="gain-name">${g.name}</div>
+        <div class="gain-desc">${g.desc}</div>
+      </div>
+      <span class="gain-cost-tag">+1 AP</span>
+      <div class="gain-counter">
+        <button class="gain-btn" onclick="changeAdditive('${g.id}',-1)" ${count===0?'disabled':''}>−</button>
+        <span class="gain-count-display">${count}</span>
+        <button class="gain-btn" onclick="changeAdditive('${g.id}',1)" ${count>=cr?'disabled':''}>＋</button>
+      </div>`;
+    grid.appendChild(row);
+  }
+}
+
+
+function changeAdditive(id, delta) {
+  const cr = getStanceCR();
+  const cur = additiveState[id] || 0;
+  const next = Math.max(0, Math.min(cr, cur + delta));
+  additiveState[id] = next;
+  renderAdditiveGains();
+  renderStanceCosts();
+}
+
+function clearStance() {
+  additiveState = {};
+  document.getElementById('stance-name').value = '';
+  renderAdditiveGains();
+  renderStanceCosts();
+}
+
+function exportStance() {
+  const name = document.getElementById('stance-name').value || 'Unnamed Stance';
+  const cr = getStanceCR();
+  const { buildCost } = calcStanceCosts();
+  const lines = [`Stance: ${name}`, `Crown Rank: CR ${cr}`, `Ability Point Cost: ${buildCost}`, ''];
+  const active = ADDITIVE_GAINS.filter(g=>(additiveState[g.id]||0)>0);
+  if (active.length) {
+    lines.push('Stance Qualities:');
+    for (const g of active) lines.push(`  ${g.name} ×${additiveState[g.id]} (${additiveState[g.id]} AP)`);
+  }
+  const blob = new Blob([lines.join('\n')], {type:'text/plain'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = `${name.replace(/\s+/g,'_')}_stance.txt`; a.click();
+}
+
+document.getElementById('stance-cr-select').addEventListener('change', () => {
+  const cr = getStanceCR();
+  for (const g of ADDITIVE_GAINS) {
+    if ((additiveState[g.id]||0) > cr) additiveState[g.id] = cr;
+  }
+  renderAdditiveGains();
+  renderStanceCosts();
+});
+
+</script>
+
+<!-- ══ CHARACTER CREATOR TAB ══════════════════════════════════════════════ -->
+<div class="tab-panel active" id="panel-character">
+  <div class="cc-outer" id="cc-outer">
+
+    <!-- Sticky points bar -->
+    <div class="cc-points-bar" id="cc-points-bar">
+      <div class="cc-pt-group">
+        <span class="cc-pt-label">Attribute</span>
+        <span class="cc-pt-avail" id="pt-attr-avail">0</span>
+        <span class="cc-pt-total" id="pt-attr-total">of 0</span>
+      </div>
+      <div class="cc-pt-group">
+        <span class="cc-pt-label">Paradigm</span>
+        <span class="cc-pt-avail" id="pt-paradigm-avail">0</span>
+        <span class="cc-pt-total" id="pt-paradigm-total">of 0</span>
+      </div>
+      <div class="cc-pt-group">
+        <span class="cc-pt-label">Training</span>
+        <span class="cc-pt-avail" id="pt-training-avail">0</span>
+        <span class="cc-pt-total" id="pt-training-total">of 0</span>
+      </div>
+      <div class="cc-pt-group">
+        <span class="cc-pt-label">Ability</span>
+        <span class="cc-pt-avail" id="pt-ability-avail">0</span>
+        <span class="cc-pt-total" id="pt-ability-total">of 0</span>
+      </div>
+      <div class="cc-pt-group">
+        <span class="cc-pt-label">Growth</span>
+        <span class="cc-pt-avail" id="pt-growth-avail">0</span>
+        <span class="cc-pt-total" id="pt-growth-total">of 0</span>
+      </div>
+      <div class="cc-pt-group">
+        <span class="cc-pt-label">Artifact</span>
+        <span class="cc-pt-avail" id="pt-artifact-avail">0</span>
+        <span class="cc-pt-total" id="pt-artifact-total">of 0</span>
+      </div>
+      <div class="cc-pt-group">
+        <span class="cc-pt-label">Facet</span>
+        <span class="cc-pt-avail" id="pt-facet-avail">0</span>
+        <span class="cc-pt-total" id="pt-facet-total">of 0</span>
+      </div>
+    </div>
+
+    <!-- Identity -->
+    <div class="cc-card">
+      <div class="cc-card-title" style="display:flex;align-items:center;justify-content:space-between;">
+        Identity
+        <div style="display:flex;gap:6px;">
+          <button class="cc-btn-secondary" onclick="ccExportCharacter()">⬇ Export</button>
+          <label class="cc-btn-secondary" style="cursor:pointer;">⬆ Import<input type="file" accept=".json,.txt" style="display:none;" onchange="ccImportCharacter(event)"></label>
+        </div>
+      </div>
+      <div class="cc-identity">
+        <div class="cc-field">
+          <label>Name</label>
+          <input type="text" id="cc-name" placeholder="Character name..." autocomplete="off">
+        </div>
+        <div class="cc-field">
+          <label>Level</label>
+          <select id="cc-level"></select>
+        </div>
+        <div class="cc-field">
+          <label>Crown Rank</label>
+          <div class="cc-cr-badge" id="cc-cr-display">CR 1</div>
+        </div>
+        <div class="cc-identity-row2">
+          <div class="cc-field">
+            <label>Design 1</label>
+            <select id="cc-design1" onchange="ccOnDesignChange()">
+              <option value="">— None —</option>
+              <option>Balancer</option><option>Brawler</option><option>Guardian</option>
+              <option>Marksman</option><option>Preceptor</option><option>Tactician</option>
+            </select>
+          </div>
+          <div class="cc-field">
+            <label>Design 2</label>
+            <select id="cc-design2" onchange="ccOnDesignChange()">
+              <option value="">— None —</option>
+              <option>Balancer</option><option>Brawler</option><option>Guardian</option>
+              <option>Marksman</option><option>Preceptor</option><option>Tactician</option>
+            </select>
+          </div>
+          <div class="cc-field">
+            <label>Artifact / Facet Ratio</label>
+            <select id="cc-af-ratio" onchange="ccOnAFSlider(this.value)">
+              <option value="5">5 Artifact / 1 Facet</option>
+              <option value="4">4 Artifact / 2 Facet</option>
+              <option value="3" selected>3 Artifact / 3 Facet</option>
+              <option value="2">2 Artifact / 4 Facet</option>
+              <option value="1">1 Artifact / 5 Facet</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Origins -->
+    <div class="cc-card">
+      <div class="cc-card-title" style="display:flex;align-items:center;justify-content:space-between;">
+        Origins <span class="cc-origins-count" id="cc-origins-count"></span>
+        <div class="cc-field" style="flex-direction:row;align-items:center;gap:6px;margin:0;">
+          <label style="text-transform:none;font-size:11px;color:#888;white-space:nowrap;">Campaign Power</label>
+          <select style="min-height:32px;font-size:12px;padding:4px 8px;width:auto;" onchange="ccOnOriginBudget(this.value)">
+            <option value="8">Low (8 pts)</option>
+            <option value="10" selected>Medium (10 pts)</option>
+            <option value="12">High (12 pts)</option>
+          </select>
+        </div>
+      </div>
+      <div class="cc-origins-info">Each origin costs 1 point. The same origin can be chosen multiple times. Max grade C at level 1.</div>
+      <div class="cc-origins-slots" id="cc-origins-slots"></div>
+    </div>
+
+    <!-- Attributes -->
+    <div class="cc-card">
+      <div class="cc-card-title">Attributes <span class="cc-card-subtitle">(Core points)</span></div>
+      <div class="cc-attr-grid" id="cc-attr-grid"></div>
+    </div>
+
+    <!-- Training — two physical/energy rows -->
+    <div class="cc-card cc-card-training">
+      <div class="cc-card-title">Training <span class="cc-card-subtitle">(Training points)</span></div>
+      <div class="cc-training-group">
+        <div class="cc-training-group-label">Physical</div>
+        <div class="cc-training-row" id="cc-training-physical"></div>
+      </div>
+      <div class="cc-training-group">
+        <div class="cc-training-group-label">Energy</div>
+        <div class="cc-training-row" id="cc-training-energy"></div>
+      </div>
+    </div>
+
+    <!-- Calculated Stats — grouped -->
+    <div class="cc-card">
+      <div class="cc-card-title">Calculated Stats</div>
+      <div class="cc-stat-section-label">Resources</div>
+      <div class="cc-stats-grid cc-stats-resources">
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Action Points</div>
+          <div class="cc-stat-value" id="stat-ap">3</div>
+          <div class="cc-stat-formula">1 base; +1 at Intensity B, +1 at E</div>
+        </div>
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Reaction Points</div>
+          <div class="cc-stat-value" id="stat-rp">1</div>
+          <div class="cc-stat-formula">1 base; +1 at Awareness B, +1 at E</div>
+        </div>
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Vitality</div>
+          <div class="cc-stat-value" id="stat-vitality">0</div>
+          <div class="cc-stat-formula">(Endurance + Design Score) × Level</div>
+        </div>
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Initiative</div>
+          <div class="cc-stat-value cc-stat-value-sm" id="stat-initiative">—</div>
+          <div class="cc-stat-formula">Flat value from first Design</div>
+        </div>
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Movement</div>
+          <select class="cc-movement-sel" id="stat-movement-sel">
+            <option>10 ft</option><option>20 ft</option>
+            <option selected>30 ft</option><option>40 ft</option><option>50 ft</option>
+            <option>60 ft</option><option>70 ft</option><option>80 ft</option>
+            <option>90 ft</option><option>100 ft</option>
+          </select>
+          <div class="cc-stat-formula">Set by GM / Origin</div>
+        </div>
+      </div>
+      <div class="cc-stat-section-label">Attacks</div>
+      <div class="cc-stats-grid cc-stats-attacks">
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Melee Attack</div>
+          <div class="cc-stat-value" id="stat-melee">0</div>
+          <div class="cc-stat-formula">Power × CR</div>
+        </div>
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Ranged Attack</div>
+          <div class="cc-stat-value" id="stat-ranged">0</div>
+          <div class="cc-stat-formula">Finesse × CR</div>
+        </div>
+      </div>
+      <div class="cc-stat-section-label">Defenses</div>
+      <div class="cc-stats-grid cc-stats-defenses">
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Block</div>
+          <div class="cc-stat-value" id="stat-block">0</div>
+          <div class="cc-stat-formula">Roll: Endurance dice · Value: Endurance × CR</div>
+        </div>
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Dodge</div>
+          <div class="cc-stat-value" id="stat-dodge">0</div>
+          <div class="cc-stat-formula">Roll: Awareness dice · Value: Intensity × CR</div>
+        </div>
+        <div class="cc-stat-box">
+          <div class="cc-stat-label">Parry</div>
+          <div class="cc-stat-value" id="stat-parry">0</div>
+          <div class="cc-stat-formula">Roll: Intensity dice · Value: Awareness × CR</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Paradigms -->
+    <div class="cc-card">
+      <div class="cc-card-title">Paradigms</div>
+      <div class="cc-paradigm-list" id="cc-paradigm-list"></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button class="btn-open-paradigms" onclick="openParadigmModal()">＋ Add Paradigm</button>
+        <span class="cc-paradigm-limit" id="cc-paradigm-limit"></span>
+      </div>
+    </div>
+
+    <!-- Growth Points -->
+    <div class="cc-card">
+      <div class="cc-card-title">Spend Growth Points</div>
+      <div class="cc-origins-info">Each Growth point raises one Attribute, Paradigm, or Training by one grade. Or convert to 5 Ability points.</div>
+      <div class="cc-growth-rows">
+        <div class="cc-growth-row">
+          <span class="cc-growth-label">→ Attribute points</span>
+          <span class="cc-growth-hint">1 per Growth</span>
+          <div class="cc-growth-controls">
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('attr',-1)">−</button>
+            <span class="cc-growth-val" id="growth-attr-val">0</span>
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('attr',1)">+</button>
+          </div>
+        </div>
+        <div class="cc-growth-row">
+          <span class="cc-growth-label">→ Paradigm points</span>
+          <span class="cc-growth-hint">1 per Growth</span>
+          <div class="cc-growth-controls">
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('paradigm',-1)">−</button>
+            <span class="cc-growth-val" id="growth-paradigm-val">0</span>
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('paradigm',1)">+</button>
+          </div>
+        </div>
+        <div class="cc-growth-row">
+          <span class="cc-growth-label">→ Training points</span>
+          <span class="cc-growth-hint">1 per Growth</span>
+          <div class="cc-growth-controls">
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('training',-1)">−</button>
+            <span class="cc-growth-val" id="growth-training-val">0</span>
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('training',1)">+</button>
+          </div>
+        </div>
+        <div class="cc-growth-row">
+          <span class="cc-growth-label">→ Ability points</span>
+          <span class="cc-growth-hint">5 per Growth</span>
+          <div class="cc-growth-controls">
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('ability',-1)">−</button>
+            <span class="cc-growth-val" id="growth-ability-val">0</span>
+            <button class="cc-growth-btn" onclick="ccGrowthAdj('ability',1)">+</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Skills -->
+    <div class="cc-card">
+      <div class="cc-card-title">Skills</div>
+      <div class="cc-skills-list" id="cc-skills-list"></div>
+      <button class="btn-open-paradigms" style="margin-top:6px;" onclick="ccAddSkill()">＋ Add Skill</button>
+    </div>
+
+    <!-- Passives -->
+    <div class="cc-card">
+      <div class="cc-card-title">Passives</div>
+      <textarea class="cc-textarea" id="cc-passives" placeholder="List passives here..."></textarea>
+    </div>
+
+    <!-- Artifacts and Exemplars -->
+    <div class="cc-card">
+      <div class="cc-card-title">Artifacts and Exemplars</div>
+      <textarea class="cc-textarea" id="cc-artifacts" placeholder="List artifacts and exemplars here..."></textarea>
+    </div>
+
+  </div>
+</div><!-- end #panel-character -->
+
+<!-- ══ PARADIGM SELECTION MODAL ══════════════════════════════════════════ -->
+<div class="paradigm-modal-overlay" id="paradigm-modal-overlay">
+  <div class="paradigm-modal">
+    <div class="paradigm-modal-header">
+      <div class="paradigm-modal-title">Select a Paradigm</div>
+      <div class="paradigm-modal-sub" id="paradigm-modal-sub">Choose from up to 2 Designs. Max Paradigms equals your CR.</div>
+      <input type="text" class="paradigm-modal-search" id="paradigm-search" placeholder="Search Paradigms..." autocomplete="off">
+    </div>
+    <div class="paradigm-modal-body" id="paradigm-modal-body"></div>
+    <div class="paradigm-modal-footer">
+      <span class="paradigm-modal-count" id="paradigm-modal-count"></span>
+      <button class="btn-paradigm-cancel" onclick="closeParadigmModal()">Cancel</button>
+      <button class="btn-paradigm-confirm" id="btn-paradigm-confirm" onclick="confirmParadigmSelection()">Add Selected</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// CHARACTER CREATOR DATA
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Sub-ranks removed in Nov 2026 overhaul. 8 grades only.
+const CC_GRADES = [
+  { rank: 'F', val: 3  },
+  { rank: 'D', val: 4  },
+  { rank: 'C', val: 5  },
+  { rank: 'B', val: 6  },
+  { rank: 'A', val: 7  },
+  { rank: 'E', val: 8  },
+  { rank: 'S', val: 10 },
+  { rank: 'M', val: 12 },
+];
+
+const CC_GRADE_VALUES = {
+  'F':3,'D':4,'C':5,'B':6,'A':7,'E':8,'S':10,'M':12
+};
+
+// 1 point per grade step from F
+const CC_ATTR_COST = {
+  'F':0,'D':1,'C':2,'B':3,'A':4,'E':5,'S':6,'M':7
+};
+
+// First paradigm: 0 at F, 1 per grade after
+const CC_PARA_FIRST_COST = {
+  'F':0,'D':1,'C':2,'B':3,'A':4,'E':5,'S':6,'M':7
+};
+
+// Extra paradigms: 1 purchase point + grade cost
+const CC_PARA_EXTRA_COST = {
+  'F':1,'D':2,'C':3,'B':4,'A':5,'E':6,'S':7,'M':8
+};
+
+// Per-level gains encoded directly from the wiki table.
+// Crown Rank levels (5,10,15,20...): give 1 each of Paradigm/Training/Attribute,
+// 1 or 2 Growth (L5 gives 2, all others give 1), 10 Ability, 5 Crown.
+// L1 gives only 10 Ability (Origin points handled separately).
+function ccLevelGains(l) {
+  const isCR = l > 1 && l % 5 === 0;
+  // Base per-level cycle (non-CR): L2=Paradigm, L3=Training, L4=Attr, repeat
+  // Pattern offset from L2: (l-2)%3 → 0=Paradigm,1=Training,2=Attr
+  const cycle = l === 1 ? null : (l % 5 === 0) ? null : (l - 2) % 3;
+  const gains = { attr:0, paradigm:0, training:0, growth:0, ability:10, crown:0 };
+  if (l === 1) return gains; // only ability
+  gains.growth = isCR && l === 5 ? 2 : 1;
+  if (isCR) {
+    gains.attr++; gains.paradigm++; gains.training++;
+    gains.crown = 5;
+  } else {
+    if (cycle === 0) gains.paradigm++;
+    if (cycle === 1) gains.training++;
+    if (cycle === 2) gains.attr++;
+  }
+  return gains;
+}
+
+function ccPointsAtLevel(level) {
+  let attr=0, paradigm=0, training=0, growth=0, ability=0, crown=0;
+  for (let l = 1; l <= level; l++) {
+    const g = ccLevelGains(l);
+    attr+=g.attr; paradigm+=g.paradigm; training+=g.training;
+    growth+=g.growth; ability+=g.ability; crown+=g.crown;
+  }
+  return { attr, paradigm, training, growth, ability, crown };
+}
+
+function ccCrownGrowthTotal(level) { return ccPointsAtLevel(level).growth; }
+
+const CC_DESIGN_PARADIGMS = {
+  'Balancer': ['Adept','Aegis','Channeler','Chemist','Chosen','Empath','Entrencher','Invoker','Martyr','Temporalist','Transcendent','Triumvirate'],
+  'Brawler':  ['Assassin','Battledancer','Duelist','Immaculate','Inexorable','Reaver','Reverberant','Scoundrel','Slayer','Trueblade','Vexer','Warlord'],
+  'Guardian': ['Bastion','Bodyguard','Devourer','Everlasting','Exalted','Juggernaut','Liberator','Sentinel','Stalker','Subjugator','Templar','Warden'],
+  'Marksmen': ['Alterant','Apostate','Biomancer','Empyreal','Ethereal','Grenadier','Maverick','Metrician','Savant','Sniper','Sovereign','Virtuoso'],
+  'Preceptor':['Centurion','Cipher','Dominus','Eclipse','Marshal','Mirage','Muse','Paragon','Pinnacle','Sapper','Sin Eater','Witch'],
+  'Tactician':['Awakener','Cavalier','Engineer','Gemini','Obelisk','Omen','Overseer','Quartermaster','Tyrant','Unbound'],
+};
+
+// Placeholder vitality per grade (will add real values when Paradigm data added)
+const CC_PARADIGM_VITALITY = {
+  'Adept':12,'Aegis':12,'Channeler':12,'Chemist':11,'Chosen':12,'Empath':11,
+  'Entrencher':13,'Invoker':11,'Martyr':12,'Temporalist':11,'Transcendent':12,'Triumvirate':11,
+  'Assassin':12,'Battledancer':13,'Duelist':12,'Immaculate':12,'Inexorable':14,'Reaver':13,
+  'Reverberant':12,'Scoundrel':11,'Slayer':13,'Trueblade':13,'Vexer':11,'Warlord':13,
+  'Bastion':15,'Bodyguard':14,'Devourer':14,'Everlasting':16,'Exalted':13,'Juggernaut':15,
+  'Liberator':13,'Sentinel':14,'Stalker':12,'Subjugator':14,'Templar':13,'Warden':14,
+  'Alterant':11,'Apostate':11,'Biomancer':11,'Empyreal':12,'Ethereal':10,'Grenadier':12,
+  'Maverick':11,'Metrician':10,'Savant':10,'Sniper':11,'Sovereign':11,'Virtuoso':11,
+  'Centurion':12,'Cipher':11,'Dominus':12,'Eclipse':11,'Marshal':12,'Mirage':10,
+  'Muse':11,'Paragon':12,'Pinnacle':11,'Sapper':11,'Sin Eater':12,'Witch':10,
+  'Awakener':11,'Cavalier':12,'Engineer':12,'Gemini':12,'Obelisk':13,'Omen':11,
+  'Overseer':12,'Quartermaster':12,'Tyrant':13,'Unbound':11,
+};
+
+function ccParadigmDesign(name) {
+  for (const [design, list] of Object.entries(CC_DESIGN_PARADIGMS)) {
+    if (list.includes(name)) return design;
+  }
+  return '';
+}
+
+// ─── Origins data ─────────────────────────────────────────────────────────────
+const CC_ORIGINS = [
+  { id: 'conditioned', label: 'Conditioned',          bonus: '+1 Attribute point' },
+  { id: 'practiced',   label: 'Practiced',             bonus: '+1 Paradigm point' },
+  { id: 'disciplined', label: 'Disciplined',           bonus: '+1 Training point' },
+  { id: 'talented',    label: 'Talented',              bonus: '+5 Ability points' },
+  { id: 'skilled',     label: 'Skilled',               bonus: '3 Skills (grade scales with CR)' },
+  { id: 'heir',        label: 'Heir',                  bonus: '+5 Artifact points' },
+  { id: 'mysterious',  label: 'Mysterious Background', bonus: 'Storyteller-defined quest' },
+];
+
+// Origin skill grade scales with CR: CR1=F, CR2=D, CR3=C, CR4=B, CR5=A, CR6=E, CR7=S, CR8=M
+const CC_ORIGIN_SKILL_GRADES = ['F','D','C','B','A','E','S','M'];
+function ccOriginSkillGrade(cr) {
+  return CC_ORIGIN_SKILL_GRADES[Math.min(cr - 1, CC_ORIGIN_SKILL_GRADES.length - 1)];
+}
+
+const CC_ORIGIN_SKILLS = {
+  Mental:   ['Academics','Analysis','Crafts','Politics','Science (choose type)','Investigation','Medicine','Esoteric Knowledge'],
+  Physical: ['Athletics','Vehicles (choose type)','Stealth','Larceny','Survival','Perception'],
+  Social:   ['Empathy','Intimidation','Persuasion','Street Knowledge','Subterfuge','Expression (choose type)','Animals'],
+  Other:    ['Custom (discuss with Storyteller)'],
+};
+
+const CC_ALL_ORIGIN_SKILLS = Object.entries(CC_ORIGIN_SKILLS).flatMap(([cat, skills]) =>
+  skills.map(s => ({ cat, name: s }))
+);
+
+// ─── Initiative lookup per design ────────────────────────────────────────────
+// Returns initiative value for a given grade in a given design
+// Initiative is a flat value per first Design (Nov 2026 overhaul)
+const CC_INITIATIVE = {
+  Balancer: 2, Brawler: 6, Guardian: 4,
+  Marksmen: 6, Preceptor: 4, Tactician: 2,
+};
+
+// ─── State ────────────────────────────────────────────────────────────────────
+const CC_TRAINING_FIELDS = [
+  'Physical Melee','Physical Ranged','Physical Defense',
+  'Energy Melee','Energy Ranged','Energy Defense',
+];
+
+let ccState = {
+  name: '', level: 1,
+  attrs:    { Power:'F', Finesse:'F', Endurance:'F', Resolve:'F', Intensity:'F', Awareness:'F' },
+  training: { 'Physical Melee':'F','Physical Ranged':'F','Physical Defense':'F','Energy Melee':'F','Energy Ranged':'F','Energy Defense':'F' },
+  paradigms: [], // [{name, grade}]
+  skills: [],    // [{name, grade}]
+  originBudget: 10,          // 8=Low, 10=Medium, 12=High
+  origins: [],               // [{id, skillChoices:[]}] — one per point spent
+
+  afRatio: 3,
+  growthSpend: { attr:0, training:0, paradigm:0, ability:0 }, // growth → other points
+  designVitality: '', // chosen design for vitality score
+};
+
+let paradigmModalSelected = null; // name of paradigm being selected
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+function ccCalcCR(level) {
+  if (level <= 4) return 1;
+  return 2 + Math.floor((level - 5) / 5);
+}
+
+function ccGradeVal(rank) {
+  return CC_GRADE_VALUES[rank] ?? 2;
+}
+
+function ccOriginBonuses() {
+  const bonuses = { attr: 0, paradigm: 0, training: 0, ability: 0, artifact: 0, facet: 0 };
+  for (const o of ccState.origins) {
+    if (o.id === 'conditioned') bonuses.attr     += 1;
+    if (o.id === 'practiced')   bonuses.paradigm += 1;
+    if (o.id === 'disciplined') bonuses.training += 1;
+    if (o.id === 'talented')    bonuses.ability  += 5;
+    if (o.id === 'heir')        bonuses.artifact += 5;
+  }
+  return bonuses;
+}
+
+function ccPointsTotal(level) {
+  const ob  = ccOriginBonuses();
+  const gs  = ccState.growthSpend;
+  const pts = ccPointsAtLevel(level);
+  const attr     = pts.attr     + ob.attr     + (gs.attr     || 0);
+  const paradigm = pts.paradigm + ob.paradigm + (gs.paradigm || 0);
+  const training = pts.training + ob.training + (gs.training || 0);
+  const ability  = pts.ability  + ob.ability  + (gs.ability  || 0) * 5;
+  const growth   = pts.growth;
+  const artPerLevel = ccState.afRatio;
+  const facPerLevel = 6 - ccState.afRatio;
+  const artifact = level * artPerLevel + ob.artifact;
+  const facet    = level * facPerLevel + ob.facet;
+  return { attr, paradigm, training, ability, growth, artifact, facet };
+}
+
+function ccPointsSpent() {
+  let attr = 0, training = 0, paradigm = 0;
+  for (const rank of Object.values(ccState.attrs)) {
+    attr += CC_ATTR_COST[rank] ?? 0;
+  }
+  for (const rank of Object.values(ccState.training)) {
+    training += CC_ATTR_COST[rank] ?? 0;
+  }
+  ccState.paradigms.forEach((p, i) => {
+    const costTable = i === 0 ? CC_PARA_FIRST_COST : CC_PARA_EXTRA_COST;
+    paradigm += costTable[p.grade] ?? 0;
+  });
+  const gs = ccState.growthSpend;
+  const growthSpent = (gs.attr||0) + (gs.training||0) + (gs.paradigm||0) + (gs.ability||0);
+  return { attr, paradigm, training, ability: 0, growth: growthSpent, artifact: 0, facet: 0 };
+}
+
+// All 8 grades count — each step adds vitality
+function ccGradeVitSteps(rank) {
+  return CC_GRADES.findIndex(g => g.rank === rank) + 1; // F=1, D=2, ... M=8
+}
+
+// Design Vitality Scores from wiki (Nov 2026)
+const CC_DESIGN_VIT_SCORES = {
+  'Balancer': 16, 'Brawler': 18, 'Guardian': 20,
+  'Marksmen': 17, 'Preceptor': 15, 'Tactician': 19,
+};
+
+function ccGetDesignVitScore() {
+  // Use chosen design vitality, or derive from first paradigm's design
+  if (ccState.designVitality && CC_DESIGN_VIT_SCORES[ccState.designVitality]) {
+    return CC_DESIGN_VIT_SCORES[ccState.designVitality];
+  }
+  if (ccState.paradigms.length > 0) {
+    const design = ccParadigmDesign(ccState.paradigms[0].name);
+    return CC_DESIGN_VIT_SCORES[design] ?? 16;
+  }
+  return 16;
+}
+
+function ccGetVitality() {
+  const level       = ccState.level;
+  const enduranceVal = ccGradeVal(ccState.attrs.Endurance);
+  const designScore  = ccGetDesignVitScore();
+  return (enduranceVal + designScore) * level;
+}
+
+function ccGetInitiative() {
+  if (ccState.paradigms.length === 0) return '—';
+  // Initiative comes from the first paradigm's design (flat value)
+  const firstDesign = ccParadigmDesign(ccState.paradigms[0].name);
+  if (!firstDesign || !(firstDesign in CC_INITIATIVE)) return '—';
+  const val = CC_INITIATIVE[firstDesign];
+  return `${val} (${firstDesign})`;
+}
+
+function ccAllParadigmNames() {
+  return ccState.paradigms.map(p => p.name);
+}
+
+function ccDesignsUsed() {
+  const designs = new Set();
+  for (const p of ccState.paradigms) {
+    designs.add(ccParadigmDesign(p.name));
+  }
+  return designs;
+}
+
+// ─── Grade select HTML ────────────────────────────────────────────────────────
+function ccGradeSelectHTML(id, value, onchange, includeHigher = true) {
+  const grades = includeHigher ? CC_GRADES : CC_GRADES.filter(g => CC_ATTR_COST[g.rank] !== undefined);
+  let html = `<select class="cc-paradigm-grade-sel" id="${id}" onchange="${onchange}">`;
+  for (const g of CC_GRADES) {
+    html += `<option value="${g.rank}" ${g.rank === value ? 'selected' : ''}>${g.rank} (${g.val})</option>`;
+  }
+  html += '</select>';
+  return html;
+}
+
+function ccAttrGradeSelectHTML(id, value, onchange) {
+  let html = `<select class="cc-attr-select" id="${id}" onchange="${onchange}">`;
+  for (const g of CC_GRADES) {
+    html += `<option value="${g.rank}" ${g.rank === value ? 'selected' : ''}>${g.rank} (${g.val})</option>`;
+  }
+  html += '</select>';
+  return html;
+}
+
+// Grade dice lookup (for defenses) — Nov 2026 simplified grades
+const CC_GRADE_DICE = {
+  'F':'1d6','D':'1d8','C':'1d10','B':'1d12','A':'2d6','E':'2d8','S':'2d10','M':'2d12'
+};
+
+// ─── Render ───────────────────────────────────────────────────────────────────
+function ccRenderTraining() {
+  const physical = ['Physical Melee','Physical Ranged','Physical Defense'];
+  const energy   = ['Energy Melee','Energy Ranged','Energy Defense'];
+  function rowHTML(fields) {
+    return fields.map(name => {
+      const rank = ccState.training[name] || 'F';
+      const cost = CC_ATTR_COST[rank] ?? 0;
+      const shortName = name.replace('Physical ','').replace('Energy ','');
+      return `<div class="cc-attr-item">
+        <div class="cc-attr-name">${shortName}</div>
+        ${ccAttrGradeSelectHTML(`training-${name.replace(/\s+/g,'-')}`, rank, `ccOnTrainingChange('${name}',this.value)`)}
+        <div class="cc-attr-cost">${cost} pts</div>
+      </div>`;
+    }).join('');
+  }
+  const pg = document.getElementById('cc-training-physical');
+  const eg = document.getElementById('cc-training-energy');
+  if (pg) pg.innerHTML = rowHTML(physical);
+  if (eg) eg.innerHTML = rowHTML(energy);
+}
+
+function ccOnTrainingChange(name, val) {
+  ccState.training[name] = val;
+  ccRenderPointsBar();
+  ccRenderTraining();
+}
+
+function ccRenderGrowth() {
+  const gs = ccState.growthSpend;
+  ['attr','paradigm','training','ability'].forEach(t => {
+    const el = document.getElementById(`growth-${t}-val`);
+    if (el) el.textContent = gs[t] || 0;
+  });
+}
+
+function ccGrowthAdj(type, delta) {
+  const gs = ccState.growthSpend;
+  const current = gs[type] || 0;
+  const next = current + delta;
+  if (next < 0) return;
+  const totals = ccPointsTotal(ccState.level);
+  const spent  = ccPointsSpent();
+  const availGrowth = totals.growth - spent.growth;
+  if (delta > 0 && availGrowth <= 0) return;
+  gs[type] = next;
+  ccRenderGrowth();
+  ccRenderPointsBar();
+}
+
+function ccRenderAll() {
+  ccRenderPointsBar();
+  ccRenderCRDisplay();
+  ccRenderAFSlider();
+  ccRenderAttrs();
+  ccRenderTraining();
+  ccRenderGrowth();
+  ccRenderStats();
+  ccRenderOrigins();
+  ccRenderParadigms();
+  ccRenderParadigmLimit();
+  ccRenderSkills();
+}
+
+function ccRenderPointsBar() {
+  const level = ccState.level;
+  const totals = ccPointsTotal(level);
+  const spent  = ccPointsSpent();
+  const types = ['attr','paradigm','training','ability','growth','artifact','facet'];
+  for (const t of types) {
+    const avail = totals[t] - spent[t];
+    const el  = document.getElementById(`pt-${t}-avail`);
+    const tel = document.getElementById(`pt-${t}-total`);
+    if (el) { el.textContent = avail; el.classList.toggle('over', avail < 0); }
+    if (tel) tel.textContent = `of ${totals[t]}`;
+  }
+}
+
+function ccRenderCRDisplay() {
+  const cr = ccCalcCR(ccState.level);
+  const el = document.getElementById('cc-cr-display');
+  if (el) el.textContent = `CR ${cr}`;
+}
+
+function ccRenderAttrs() {
+  const grid = document.getElementById('cc-attr-grid');
+  if (!grid) return;
+  const attrNames = ['Power','Finesse','Endurance','Resolve','Intensity','Awareness'];
+  grid.innerHTML = attrNames.map(name => {
+    const rank = ccState.attrs[name];
+    const cost = CC_ATTR_COST[rank] ?? 0;
+    return `<div class="cc-attr-item">
+      <div class="cc-attr-name">${name}</div>
+      ${ccAttrGradeSelectHTML(`attr-${name}`, rank, `ccOnAttrChange('${name}',this.value)`)}
+      <div class="cc-attr-cost">${cost} Attribute pts spent</div>
+    </div>`;
+  }).join('');
+}
+
+function ccGradeIndex(rank) {
+  return CC_GRADES.findIndex(g => g.rank === rank);
+}
+
+function ccRenderStats() {
+  const attrs = ccState.attrs;
+  const cr    = ccCalcCR(ccState.level);
+
+  // AP: 1 base, +1 at Intensity B (idx 3), +1 at Intensity E (idx 5)
+  const intIdx = ccGradeIndex(attrs.Intensity);
+  const ap = 1 + (intIdx >= 3 ? 1 : 0) + (intIdx >= 5 ? 1 : 0);
+
+  // RP: 1 base, +1 at Awareness B (idx 3), +1 at Awareness E (idx 5)
+  const awareIdx = ccGradeIndex(attrs.Awareness);
+  const rp = 1 + (awareIdx >= 3 ? 1 : 0) + (awareIdx >= 5 ? 1 : 0);
+
+  const vit    = ccGetVitality();
+  const melee  = ccGradeVal(attrs.Power)     * cr;
+  const ranged = ccGradeVal(attrs.Finesse)   * cr;
+
+  // Block: Endurance dice, value = Endurance × CR
+  const blockVal  = ccGradeVal(attrs.Endurance)   * cr;
+  const blockDice = CC_GRADE_DICE[attrs.Endurance] ?? '1d6';
+  // Dodge: Awareness dice, value = Intensity × CR
+  const dodgeVal  = ccGradeVal(attrs.Intensity)   * cr;
+  const dodgeDice = CC_GRADE_DICE[attrs.Awareness] ?? '1d6';
+  // Parry: Intensity dice, value = Awareness × CR
+  const parryVal  = ccGradeVal(attrs.Awareness)   * cr;
+  const parryDice = CC_GRADE_DICE[attrs.Intensity] ?? '1d6';
+
+  function set(id, val) { const el = document.getElementById(id); if (el) el.textContent = val; }
+  function setHTML(id, val) { const el = document.getElementById(id); if (el) el.innerHTML = val; }
+
+  set('stat-ap', ap);
+  set('stat-rp', rp);
+  set('stat-vitality', vit);
+  set('stat-melee', melee);
+  set('stat-ranged', ranged);
+  setHTML('stat-block', `${blockVal} <span class="stat-dice">${blockDice}</span>`);
+  setHTML('stat-dodge', `${dodgeVal} <span class="stat-dice">${dodgeDice}</span>`);
+  setHTML('stat-parry', `${parryVal} <span class="stat-dice">${parryDice}</span>`);
+  set('stat-initiative', ccGetInitiative());
+}
+
+function ccRenderParadigms() {
+  const list = document.getElementById('cc-paradigm-list');
+  if (!list) return;
+  if (ccState.paradigms.length === 0) {
+    list.innerHTML = '<div class="cc-placeholder">No Paradigms selected. Add one below.</div>';
+    return;
+  }
+  list.innerHTML = ccState.paradigms.map((p, i) => {
+    const design = ccParadigmDesign(p.name);
+    const isFirst = i === 0;
+    const costTable = isFirst ? CC_PARA_FIRST_COST : CC_PARA_EXTRA_COST;
+    const cost = costTable[p.grade] ?? 0;
+    const vitPerGrade = CC_PARADIGM_VITALITY[p.name] ?? 10;
+    const vitContrib = ccGradeVitSteps(p.grade) * vitPerGrade;
+    return `<div class="cc-paradigm-row ${isFirst ? 'is-first' : ''}">
+      <span class="cc-paradigm-tag ${isFirst ? 'free' : ''}">${isFirst ? 'Free' : `${CC_PARA_EXTRA_COST['F']} Paradigm pt`}</span>
+      <span class="cc-paradigm-name">${p.name}</span>
+      <span class="cc-paradigm-design">${design}</span>
+      ${ccGradeSelectHTML(`paradigm-grade-${i}`, p.grade, `ccOnParadigmGradeChange(${i},this.value)`)}
+      <span class="cc-paradigm-vitality">${cost} Paradigm pts</span>
+      ${isFirst ? '' : `<div class="cc-paradigm-del" onclick="ccRemoveParadigm(${i})" title="Remove">✕</div>`}
+    </div>`;
+  }).join('');
+}
+
+function ccRenderParadigmLimit() {
+  const el = document.getElementById('cc-paradigm-limit');
+  if (!el) return;
+  const cr = ccCalcCR(ccState.level);
+  const count = ccState.paradigms.length;
+  el.textContent = `${count} / ${cr} Paradigms (CR ${cr} max)`;
+}
+
+// ─── Event handlers ───────────────────────────────────────────────────────────
+// ─── Export / Import ──────────────────────────────────────────────────────────
+function ccGatherState() {
+  return {
+    name:        document.getElementById('cc-name')?.value || '',
+    level:       ccState.level,
+    design1:     document.getElementById('cc-design1')?.value || '',
+    design2:     document.getElementById('cc-design2')?.value || '',
+    attrs:       { ...ccState.attrs },
+    training:    { ...ccState.training },
+    growthSpend:    { ...ccState.growthSpend },
+    designVitality: ccState.designVitality || '',
+    paradigms:   ccState.paradigms.map(p => ({ ...p })),
+    skills:      ccState.skills.map(s => ({ ...s })),
+    originBudget: ccState.originBudget,
+    origins:      ccState.origins.map(o => ({ ...o, skillChoices: [...(o.skillChoices||[])] })),
+    afRatio:     ccState.afRatio,
+    passives:    document.getElementById('cc-passives')?.value || '',
+    artifacts:   document.getElementById('cc-artifacts')?.value || '',
+    movement:    document.getElementById('stat-movement-sel')?.value || '30 ft',
+  };
+}
+
+function ccBuildReadableText(s) {
+  const cr   = ccCalcCR(s.level);
+  const tot  = ccPointsTotal(s.level);
+  const spent = ccPointsSpentFromState(s);
+  const attrs = s.attrs;
+
+  const resolveVal = ccGradeVal(attrs.Resolve);
+  let vit = resolveVal * s.level;
+  for (const p of s.paradigms) {
+    vit += ccGradeVitSteps(p.grade) * (CC_PARADIGM_VITALITY[p.name] ?? 10);
+  }
+  vit = Math.floor(vit);
+
+  const ap     = 3 + ccGradeVal(attrs.Intensity);
+  const rp     = 3 + ccGradeVal(attrs.Awareness);
+  const melee  = ccGradeVal(attrs.Power)     * cr;
+  const ranged = ccGradeVal(attrs.Finesse)   * cr;
+  const block  = ccGradeVal(attrs.Resolve)   * cr;
+  const dodge  = ccGradeVal(attrs.Intensity) * cr;
+  const parry  = ccGradeVal(attrs.Awareness) * cr;
+  const blockDice = CC_GRADE_DICE[attrs.Resolve]   ?? '1d4';
+  const dodgeDice = CC_GRADE_DICE[attrs.Awareness] ?? '1d4';
+  const parryDice = CC_GRADE_DICE[attrs.Intensity] ?? '1d4';
+
+  const pad = (str, len) => str.padEnd(len, ' ');
+  const hr  = '─'.repeat(48);
+
+  let lines = [];
+  lines.push('╔' + '═'.repeat(46) + '╗');
+  lines.push('║' + ' EXEMPLAR CHARACTER SHEET'.padEnd(46) + '║');
+  lines.push('╚' + '═'.repeat(46) + '╝');
+  lines.push('');
+  lines.push(`Name    : ${s.name || '(unnamed)'}`);
+  lines.push(`Level   : ${s.level}   Crown Rank: CR ${cr}`);
+  lines.push(`Designs : ${[s.design1, s.design2].filter(Boolean).join(' / ') || '—'}`);
+  lines.push(`Artifact/Facet Ratio: ${s.afRatio ?? 3} / ${6 - (s.afRatio ?? 3)} per level`);
+  lines.push(`Origins : ${s.origins || '—'}`);
+  lines.push('');
+  lines.push(hr);
+  lines.push('POINTS');
+  lines.push(hr);
+  lines.push(`Attribute : ${tot.attr - spent.attr} remaining of ${tot.attr} (${spent.attr} spent)`);
+  lines.push(`Paradigm  : ${tot.paradigm - spent.paradigm} remaining of ${tot.paradigm} (${spent.paradigm} spent)`);
+  lines.push(`Training  : ${tot.training - spent.training} remaining of ${tot.training} (${spent.training} spent)`);
+  lines.push(`Ability   : ${tot.ability} of ${tot.ability} (0 spent)`);
+  lines.push(`Growth    : ${tot.growth - spent.growth} remaining of ${tot.growth} (${spent.growth} spent)`);
+  if (s.growthSpend) {
+    const gs = s.growthSpend;
+    if (gs.attr)     lines.push(`  Converted ${gs.attr} Growth → +${gs.attr} Attribute`);
+    if (gs.paradigm) lines.push(`  Converted ${gs.paradigm} Growth → +${gs.paradigm} Paradigm`);
+    if (gs.training) lines.push(`  Converted ${gs.training} Growth → +${gs.training} Training`);
+    if (gs.ability)  lines.push(`  Converted ${gs.ability} Growth → +${gs.ability*5} Ability`);
+  }
+  lines.push('');
+  lines.push(hr);
+  lines.push(`ATTRIBUTES | ${spent.attr} Attribute Points Spent`);
+  lines.push(hr);
+  for (const [name, rank] of Object.entries(attrs)) {
+    lines.push(`${pad(name, 12)}: ${rank} (${ccGradeVal(rank)})   ${CC_ATTR_COST[rank]||0} pts`);
+  }
+  lines.push('');
+  lines.push(hr);
+  lines.push(`TRAINING | ${spent.training} Training Points Spent`);
+  lines.push(hr);
+  for (const t of CC_TRAINING_FIELDS) {
+    const rank = s.training?.[t] || 'F';
+    lines.push(`${pad(t, 20)}: ${rank}   ${CC_ATTR_COST[rank]||0} pts`);
+  }
+  lines.push('');
+  lines.push(hr);
+  lines.push('STATS');
+  lines.push(hr);
+  const enduranceVal = ccGradeVal(attrs.Endurance);
+  const designScore  = CC_DESIGN_VIT_SCORES[s.designVitality] || CC_DESIGN_VIT_SCORES[ccParadigmDesign(s.paradigms[0]?.name||'')] || 16;
+  lines.push(`Action Points   : ${ap}`);
+  lines.push(`Reaction Points : ${rp}`);
+  lines.push(`Vitality        : ${vit}  (Endurance ${enduranceVal} + Design ${designScore}) × Level ${s.level}`);
+  lines.push(`Melee Attack    : ${melee}`);
+  lines.push(`Ranged Attack   : ${ranged}`);
+  lines.push(`Block           : ${block} (${blockDice})`);
+  lines.push(`Dodge           : ${dodge} (${dodgeDice})`);
+  lines.push(`Parry           : ${parry} (${parryDice})`);
+  lines.push(`Movement        : ${s.movement}`);
+  lines.push('');
+  lines.push(hr);
+  lines.push('PARADIGMS');
+  lines.push(hr);
+  if (s.paradigms.length === 0) {
+    lines.push('None');
+  } else {
+    s.paradigms.forEach((p, i) => {
+      const design = ccParadigmDesign(p.name);
+      const vStep  = ccGradeVitSteps(p.grade) * (CC_PARADIGM_VITALITY[p.name] ?? 10);
+      lines.push(`${i === 0 ? '[Free] ' : '       '}${p.name} (${design}) — Grade: ${p.grade} — +${vStep} Vit`);
+    });
+  }
+  if (s.origins && s.origins.length > 0) {
+    lines.push('');
+    lines.push(hr);
+    lines.push(`ORIGINS (${s.origins.length}/${s.originBudget||10} points)`);
+    lines.push(hr);
+    const skillGrade = ccOriginSkillGrade(cr);
+    s.origins.forEach((o, i) => {
+      const def = CC_ORIGINS.find(x => x.id === (o.id||o));
+      if (!def) return;
+      let line = `${i+1}. ${def.label} — ${def.bonus}`;
+      if ((o.id||o) === 'skilled') line += ` (Grade ${skillGrade})`;
+      lines.push(line);
+      if ((o.id||o) === 'skilled' && o.skillChoices) {
+        o.skillChoices.filter(Boolean).forEach(sk => lines.push(`   - ${sk}`));
+      }
+    });
+  }
+  if (s.skills && s.skills.length > 0) {
+    lines.push('');
+    lines.push(hr);
+    lines.push('SKILLS');
+    lines.push(hr);
+    const cr = ccCalcCR(s.level);
+    s.skills.forEach(sk => {
+      const gradeDisplay = sk.grade === 'CR' ? `CR ${cr}` : sk.grade;
+      let displayName = sk.name || '(unnamed)';
+      if (sk.skillType) displayName = displayName.replace('(choose type)', `(${sk.skillType})`);
+      const origin = sk.fromOrigin ? ' [Origin]' : '';
+      lines.push(`${displayName.padEnd(28)}: ${gradeDisplay}${origin}`);
+    });
+  }
+  if (s.passives) {
+    lines.push('');
+    lines.push(hr);
+    lines.push('PASSIVES');
+    lines.push(hr);
+    lines.push(s.passives);
+  }
+  if (s.artifacts) {
+    lines.push('');
+    lines.push(hr);
+    lines.push('ARTIFACTS AND EXEMPLARS');
+    lines.push(hr);
+    lines.push(s.artifacts);
+  }
+  lines.push('');
+  lines.push(hr);
+  lines.push('IMPORT CODE — DO NOT EDIT');
+  lines.push(hr);
+  lines.push('The block below is used to import this character. Do not modify it.');
+  lines.push('');
+  lines.push('>>EXEMPLAR_CHAR_START<<');
+  lines.push(btoa(JSON.stringify(s)));
+  lines.push('>>EXEMPLAR_CHAR_END<<');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function ccPointsSpentFromState(s) {
+  let attr = 0, training = 0, paradigm = 0;
+  for (const rank of Object.values(s.attrs)) attr += CC_ATTR_COST[rank] ?? 0;
+  for (const rank of Object.values(s.training || {})) training += CC_ATTR_COST[rank] ?? 0;
+  s.paradigms.forEach((p, i) => {
+    const costTable = i === 0 ? CC_PARA_FIRST_COST : CC_PARA_EXTRA_COST;
+    paradigm += costTable[p.grade] ?? 0;
+  });
+  const gs = s.growthSpend || {};
+  const growthSpent = (gs.attr||0) + (gs.paradigm||0) + (gs.training||0) + (gs.ability||0);
+  return { attr, paradigm, training, ability: 0, growth: growthSpent, artifact: 0, facet: 0 };
+}
+
+function ccExportCharacter() {
+  const s    = ccGatherState();
+  const text = ccBuildReadableText(s);
+  const name = (s.name || 'character').replace(/\s+/g, '_');
+  const blob = new Blob([text], { type: 'text/plain' });
+  const a    = document.createElement('a');
+  a.href     = URL.createObjectURL(blob);
+  a.download = `${name}_L${s.level}.txt`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function ccImportCharacter(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const text = e.target.result;
+    let s = null;
+
+    // Try to extract import code block first
+    const match = text.match(/>>EXEMPLAR_CHAR_START<<\s*([\s\S]+?)\s*>>EXEMPLAR_CHAR_END<</);
+    if (match) {
+      try { s = JSON.parse(atob(match[1].trim())); } catch {}
+    }
+    // Fall back: try raw JSON
+    if (!s) {
+      try { s = JSON.parse(text); } catch {}
+    }
+
+    if (!s || typeof s !== 'object') {
+      alert('Could not read character data. Make sure you are importing a valid Exemplar export file.');
+      event.target.value = '';
+      return;
+    }
+
+    ccApplyImport(s);
+    event.target.value = '';
+  };
+  reader.readAsText(file);
+}
+
+function ccApplyImport(s) {
+  ccState.level = parseInt(s.level, 10) || 1;
+  const levelSel = document.getElementById('cc-level');
+  if (levelSel) levelSel.value = ccState.level;
+
+  const nameEl = document.getElementById('cc-name');
+  if (nameEl) nameEl.value = s.name || '';
+  const d1 = document.getElementById('cc-design1');
+  if (d1) d1.value = s.design1 || '';
+  const d2 = document.getElementById('cc-design2');
+  if (d2) d2.value = s.design2 || '';
+
+  // Origins — support both new format (array of objects) and old (array of strings)
+  ccState.originBudget = s.originBudget || 10;
+  if (Array.isArray(s.origins) && s.origins.length && typeof s.origins[0] === 'object') {
+    ccState.origins = s.origins.map(o => ({ id: o.id||'', skillChoices: o.skillChoices||[] }));
+  } else if (Array.isArray(s.origins)) {
+    // Old format: array of id strings
+    ccState.origins = s.origins.filter(Boolean).map(id => ({ id, skillChoices: [] }));
+  } else {
+    ccState.origins = [];
+  }
+  // Restore budget selector UI
+  const budgetSel = document.querySelector('#panel-character select[onchange*="ccOnOriginBudget"]');
+  if (budgetSel) budgetSel.value = String(ccState.originBudget);
+  ccState.afRatio = (s.afRatio >= 1 && s.afRatio <= 5) ? s.afRatio : 3;
+  const afSel = document.getElementById('cc-af-ratio');
+  if (afSel) afSel.value = ccState.afRatio;
+  // Attributes (now includes Endurance)
+  const validAttrs = ['Power','Finesse','Endurance','Resolve','Intensity','Awareness'];
+  for (const a of validAttrs) ccState.attrs[a] = s.attrs?.[a] || 'F';
+
+  // Design vitality choice
+  ccState.designVitality = s.designVitality || '';
+
+  // Training
+  for (const t of CC_TRAINING_FIELDS) ccState.training[t] = s.training?.[t] || 'F';
+
+  // Growth spend (new keys; handle old saves gracefully)
+  ccState.growthSpend = {
+    attr:     s.growthSpend?.attr     || s.growthSpend?.core     || 0,
+    paradigm: s.growthSpend?.paradigm || 0,
+    training: s.growthSpend?.training || 0,
+    ability:  s.growthSpend?.ability  || 0,
+  };
+
+  // Paradigms
+  ccState.paradigms = (s.paradigms || []).map(p => ({ name: p.name, grade: p.grade || 'F' }));
+
+  // Skills
+  const importCR = ccCalcCR(ccState.level);
+  ccState.skills = (s.skills || []).map(sk => ({
+    ...sk,
+    name: sk.name || '',
+    grade: (sk.grade === 'CR' && sk.fromOrigin) ? ccOriginSkillGrade(importCR) : (sk.grade || 'F'),
+  }));
+
+  // Text fields
+  const passEl = document.getElementById('cc-passives');
+  if (passEl) passEl.value = s.passives || '';
+  const artEl = document.getElementById('cc-artifacts');
+  if (artEl) artEl.value = s.artifacts || '';
+
+  // Movement
+  const movSel = document.getElementById('stat-movement-sel');
+  if (movSel && s.movement) movSel.value = s.movement;
+
+  ccRenderAll();
+}
+
+function ccSkillGradeSelectHTML(id, value, onchange) {
+  const cr = ccCalcCR(ccState.level);
+  let html = `<select class="cc-skill-grade-sel" id="${id}" onchange="${onchange}">`;
+  html += `<option value="CR" ${value === 'CR' ? 'selected' : ''}>CR ${cr}</option>`;
+  for (const g of CC_GRADES) {
+    html += `<option value="${g.rank}" ${g.rank === value ? 'selected' : ''}>${g.rank} (${g.val})</option>`;
+  }
+  html += '</select>';
+  return html;
+}
+
+const CC_CHOOSE_TYPE_SKILLS = new Set(['Science (choose type)','Vehicles (choose type)','Expression (choose type)']);
+
+function ccSkillNameDropdownHTML(idx, value, typeValue) {
+  const baseName = value ? value.replace(/ \(.*$/, '') : '';
+  const needsType = value && CC_CHOOSE_TYPE_SKILLS.has(value);
+  const skillOptHTML = Object.entries(CC_ORIGIN_SKILLS).map(([cat, skills]) =>
+    `<optgroup label="${cat}">${skills.map(s =>
+      `<option value="${s}" ${s === value ? 'selected' : ''}>${s}</option>`
+    ).join('')}</optgroup>`
+  ).join('');
+  const typeInput = needsType
+    ? `<input class="cc-skill-type-input" type="text" placeholder="Type..." value="${(typeValue||'').replace(/"/g,'&quot;')}"
+         oninput="ccOnOriginSkillTypeChange(${idx},this.value)" autocomplete="off">`
+    : '';
+  return `<select class="cc-skill-name cc-skill-name-sel" onchange="ccOnOriginSkillSelectChange(${idx},this.value)">
+    <option value="">— Choose skill —</option>
+    ${skillOptHTML}
+  </select>${typeInput}`;
+}
+
+function ccRenderSkills() {
+  const list = document.getElementById('cc-skills-list');
+  if (!list) return;
+  if (ccState.skills.length === 0) {
+    list.innerHTML = '<div class="cc-placeholder">No skills added yet.</div>';
+    return;
+  }
+  const cr = ccCalcCR(ccState.level);
+  list.innerHTML = ccState.skills.map((s, i) => {
+    const isOrigin = !!s.fromOrigin;
+    const nameEl = isOrigin
+      ? ccSkillNameDropdownHTML(i, s.name, s.skillType)
+      : `<input class="cc-skill-name" type="text" placeholder="Skill name..." value="${s.name.replace(/"/g,'&quot;')}"
+           onchange="ccOnSkillNameChange(${i},this.value)" oninput="ccOnSkillNameChange(${i},this.value)">`;
+    const gradeEl = isOrigin
+      ? `<span class="cc-skill-origin-grade">${s.grade !== 'CR' ? s.grade : ccOriginSkillGrade(cr)}</span>`
+      : ccSkillGradeSelectHTML(`skill-grade-${i}`, s.grade, `ccOnSkillGradeChange(${i},this.value)`);
+    const delEl = isOrigin
+      ? `<div class="cc-skill-del cc-skill-del-locked" title="Set by Origin">⬡</div>`
+      : `<div class="cc-skill-del" onclick="ccRemoveSkill(${i})" title="Remove">✕</div>`;
+    return `<div class="cc-skill-row ${isOrigin ? 'cc-skill-origin' : ''}">
+      <div class="cc-skill-name-wrap">${nameEl}</div>${gradeEl}${delEl}
+    </div>`;
+  }).join('');
+}
+
+function ccOnOriginSkillSelectChange(skillIdx, val) {
+  const sk = ccState.skills[skillIdx];
+  if (!sk || !sk.fromOrigin) return;
+  sk.name = val;
+  sk.skillType = '';
+  // Update skillChoices on the origin entry
+  const originEntry = ccState.origins[sk.originSlot];
+  if (originEntry) originEntry.skillChoices[sk.originSkillIdx] = val;
+  ccRenderSkills();
+}
+
+function ccOnOriginSkillTypeChange(skillIdx, val) {
+  const sk = ccState.skills[skillIdx];
+  if (!sk || !sk.fromOrigin) return;
+  sk.skillType = val;
+}
+
+function ccAddSkill() {
+  ccState.skills.push({ name: '', grade: 'CR' });
+  ccRenderSkills();
+  // Focus the new name input
+  setTimeout(() => {
+    const inputs = document.querySelectorAll('.cc-skill-name');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  }, 50);
+}
+
+function ccRemoveSkill(idx) {
+  ccState.skills.splice(idx, 1);
+  ccRenderSkills();
+}
+
+function ccOnSkillNameChange(idx, val) {
+  if (ccState.skills[idx]) ccState.skills[idx].name = val;
+}
+
+function ccOnSkillGradeChange(idx, val) {
+  if (ccState.skills[idx]) {
+    ccState.skills[idx].grade = val;
+    ccRenderSkills();
+  }
+}
+
+function ccRenderOrigins() {
+  const container = document.getElementById('cc-origins-slots');
+  const countEl   = document.getElementById('cc-origins-count');
+  if (!container) return;
+
+  const spent    = ccState.origins.length;
+  const budget   = ccState.originBudget;
+  const remaining = budget - spent;
+  if (countEl) countEl.textContent = `(${spent}/${budget} points spent)`;
+
+  const optionsHTML = CC_ORIGINS.map(o =>
+    `<option value="${o.id}">${o.label} — ${o.bonus}</option>`
+  ).join('');
+
+  const rows = ccState.origins.map((o, i) => {
+    const def = CC_ORIGINS.find(x => x.id === o.id) || {};
+    return `<div class="cc-origin-row">
+      <span class="cc-origin-label">#${i+1}</span>
+      <select class="cc-origin-select" onchange="ccOnOriginChange(${i},this.value)">
+        ${CC_ORIGINS.map(x =>
+          `<option value="${x.id}" ${x.id === o.id ? 'selected' : ''}>${x.label} — ${x.bonus}</option>`
+        ).join('')}
+      </select>
+      <div class="cc-paradigm-del" onclick="ccRemoveOrigin(${i})" title="Remove">✕</div>
+    </div>`;
+  }).join('');
+
+  const addBtn = remaining > 0
+    ? `<button class="btn-open-paradigms" onclick="ccAddOrigin()">＋ Add Origin (${remaining} pt${remaining !== 1 ? 's' : ''} left)</button>`
+    : `<div class="cc-placeholder">All ${budget} origin points spent.</div>`;
+
+  container.innerHTML = rows + `<div style="margin-top:4px;">${addBtn}</div>`;
+}
+
+function ccAddOrigin() {
+  if (ccState.origins.length >= ccState.originBudget) return;
+  const firstId = CC_ORIGINS[0].id;
+  ccState.origins.push({ id: firstId, skillChoices: [] });
+  // If default is skilled, add skill rows
+  if (firstId === 'skilled') ccSyncOriginSkills(ccState.origins.length - 1);
+  ccRenderAll();
+}
+
+function ccRemoveOrigin(idx) {
+  // Remove skill rows tied to this slot and shift indices
+  ccState.skills = ccState.skills.filter(s => !(s.fromOrigin && s.originSlot === idx));
+  // Shift originSlot indices for entries after idx
+  ccState.skills.forEach(s => { if (s.fromOrigin && s.originSlot > idx) s.originSlot--; });
+  ccState.origins.splice(idx, 1);
+  ccRenderAll();
+}
+
+function ccOnOriginChange(idx, val) {
+  ccState.origins[idx].id = val;
+  ccState.origins[idx].skillChoices = [];
+  // Remove old skill rows for this slot
+  ccState.skills = ccState.skills.filter(s => !(s.fromOrigin && s.originSlot === idx));
+  if (val === 'skilled') ccSyncOriginSkills(idx);
+  ccRenderOrigins();
+  ccRenderPointsBar();
+  ccRenderSkills();
+}
+
+function ccSyncOriginSkills(slotIdx) {
+  const cr = ccCalcCR(ccState.level);
+  const grade = ccOriginSkillGrade(cr);
+  for (let j = 0; j < 3; j++) {
+    ccState.skills.push({ name: '', grade, fromOrigin: true, originSlot: slotIdx, originSkillIdx: j });
+  }
+}
+
+function ccOnOriginSkillChange(slotIdx, skillIdx, val) {
+  const sk = ccState.skills.find(s => s.fromOrigin && s.originSlot === slotIdx && s.originSkillIdx === skillIdx);
+  if (sk) sk.name = val;
+  if (ccState.origins[slotIdx]) {
+    ccState.origins[slotIdx].skillChoices[skillIdx] = val;
+  }
+}
+
+function ccRenderAFSlider() {
+  const sel = document.getElementById('cc-af-ratio');
+  if (sel) sel.value = ccState.afRatio;
+}
+
+function ccOnOriginBudget(val) {
+  ccState.originBudget = parseInt(val, 10);
+  // If we now have more spent than budget, trim from the end
+  while (ccState.origins.length > ccState.originBudget) {
+    const idx = ccState.origins.length - 1;
+    ccState.skills = ccState.skills.filter(s => !(s.fromOrigin && s.originSlot === idx));
+    ccState.origins.pop();
+  }
+  ccRenderOrigins();
+  ccRenderPointsBar();
+  ccRenderSkills();
+}
+
+function ccOnAFSlider(val) {
+  ccState.afRatio = parseInt(val, 10);
+  ccRenderPointsBar();
+}
+
+function ccOnLevelChange(val) {
+  ccState.level = parseInt(val, 10);
+  ccRenderAll();
+}
+
+function ccOnDesignChange() {
+  const d1 = document.getElementById('cc-design1')?.value || '';
+  const d2 = document.getElementById('cc-design2')?.value || '';
+  // Prevent same design selected twice
+  const d1Sel = document.getElementById('cc-design1');
+  const d2Sel = document.getElementById('cc-design2');
+  if (d1 && d2 && d1 === d2) {
+    d2Sel.value = '';
+  }
+}
+
+function ccOnAttrChange(name, val) {
+  ccState.attrs[name] = val;
+  ccRenderPointsBar();
+  ccRenderStats();
+  // Rebuild attr card to show updated costs
+  ccRenderAttrs();
+}
+
+function ccOnParadigmGradeChange(idx, val) {
+  if (ccState.paradigms[idx]) {
+    ccState.paradigms[idx].grade = val;
+    ccRenderPointsBar();
+    ccRenderStats();
+    ccRenderParadigms();
+  }
+}
+
+function ccRemoveParadigm(idx) {
+  ccState.paradigms.splice(idx, 1);
+  ccRenderAll();
+}
+
+// ─── Paradigm Modal ───────────────────────────────────────────────────────────
+function openParadigmModal() {
+  paradigmModalSelected = null;
+  renderParadigmModal();
+  document.getElementById('paradigm-modal-overlay').classList.add('visible');
+  document.getElementById('paradigm-search').value = '';
+  document.getElementById('paradigm-search').focus();
+}
+
+function closeParadigmModal() {
+  document.getElementById('paradigm-modal-overlay').classList.remove('visible');
+  paradigmModalSelected = null;
+}
+
+function renderParadigmModal(filter = '') {
+  const cr        = ccCalcCR(ccState.level);
+  const chosen    = ccAllParadigmNames();
+  const atLimit   = chosen.length >= cr;
+  const designs   = ccDesignsUsed();
+  const designArr = [...designs];
+  const body      = document.getElementById('paradigm-modal-body');
+  const sub       = document.getElementById('paradigm-modal-sub');
+  const countEl   = document.getElementById('paradigm-modal-count');
+  const lc        = filter.toLowerCase();
+
+  // Design restriction: after 2 designs, lock to those 2
+  const lockedDesigns = designArr.length >= 2 ? new Set(designArr) : null;
+
+  let anyResult = false;
+  let html = '';
+
+  for (const [design, paradigms] of Object.entries(CC_DESIGN_PARADIGMS)) {
+    const filtered = paradigms.filter(name => {
+      if (lc && !name.toLowerCase().includes(lc) && !design.toLowerCase().includes(lc)) return false;
+      return true;
+    });
+    if (filtered.length === 0) continue;
+    anyResult = true;
+    html += `<div class="paradigm-design-section">
+      <div class="paradigm-design-header">${design}</div>
+      <div class="paradigm-list-grid">`;
+    for (const name of filtered) {
+      const alreadyHas = chosen.includes(name);
+      const isSelected = paradigmModalSelected === name;
+      const designLocked = lockedDesigns && !lockedDesigns.has(design);
+      const isDisabled   = alreadyHas || (atLimit && !isSelected) || designLocked;
+      html += `<div class="paradigm-option ${isSelected ? 'selected' : ''} ${isDisabled ? 'disabled' : ''}"
+        onclick="ccToggleParadigmOption('${name.replace(/'/g,"\\'")}')">
+        <span class="paradigm-opt-name">${name}</span>
+        <span class="paradigm-opt-design">${design}</span>
+        <div class="paradigm-opt-check">${isSelected ? '✓' : ''}</div>
+      </div>`;
+    }
+    html += '</div></div>';
+  }
+
+  if (!anyResult) {
+    html = '<div class="paradigm-no-results">No Paradigms match your search.</div>';
+  }
+
+  body.innerHTML = html;
+  sub.textContent = `Max ${cr} Paradigms (CR ${cr}). Up to 2 Designs.${designArr.length ? ' Designs: ' + designArr.join(', ') + '.' : ''}`;
+  countEl.textContent = paradigmModalSelected ? `Selected: ${paradigmModalSelected}` : 'No Paradigm selected.';
+  document.getElementById('btn-paradigm-confirm').disabled = !paradigmModalSelected;
+}
+
+function ccToggleParadigmOption(name) {
+  paradigmModalSelected = paradigmModalSelected === name ? null : name;
+  const search = document.getElementById('paradigm-search').value;
+  renderParadigmModal(search);
+}
+
+function confirmParadigmSelection() {
+  if (!paradigmModalSelected) return;
+  ccState.paradigms.push({ name: paradigmModalSelected, grade: 'F' });
+  closeParadigmModal();
+  ccRenderAll();
+}
+
+// ─── Init Character Creator ───────────────────────────────────────────────────
+function ccInit() {
+  const levelSel = document.getElementById('cc-level');
+  if (!levelSel) return;
+  for (let i = 1; i <= 40; i++) {
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.textContent = `Level ${i}`;
+    if (i === 1) opt.selected = true;
+    levelSel.appendChild(opt);
+  }
+  levelSel.addEventListener('change', e => ccOnLevelChange(e.target.value));
+  document.getElementById('paradigm-search').addEventListener('input', e => {
+    renderParadigmModal(e.target.value);
+  });
+  document.getElementById('paradigm-modal-overlay').addEventListener('click', e => {
+    if (e.target === document.getElementById('paradigm-modal-overlay')) closeParadigmModal();
+  });
+  ccRenderAll();
+}
+
+ccInit();
+
+// ─── Original Ability/Stance Init ─────────────────────────────────────────────
+blocks=[{bid:nextBid++,isCompound:false,targetId:null,targetCount:0,rangeId:null,groups:[]}];
+activeBlockId=blocks[0].bid;
+renderBank();
+renderAll();
+renderSavedList();
+renderAdditiveGains();
+
+renderStanceCosts();
+</script>
+</body>
+</html>
