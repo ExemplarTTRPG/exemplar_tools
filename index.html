@@ -174,6 +174,15 @@ header h1 { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
 
 .bottom-bar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 8px 12px; background: #fff; border-top: 1px solid #e2e0da; }
 @media (min-width: 700px) { .bottom-bar { display: none; } }
+.btn-add-desc { font-size: 12px; font-weight: 600; padding: 7px 14px; border-radius: 8px; border: 1px dashed #534ab7; background: transparent; cursor: pointer; color: #534ab7; align-self: flex-start; touch-action: manipulation; font-family: inherit; min-height: 36px; }
+.btn-add-desc:hover { background: color-mix(in srgb,#534ab7 8%,#fff); border-style: solid; }
+.btn-add-desc.filled { border-color: #c4c2bb; color: #888; background: #eeedea; }
+.btn-add-desc.filled:hover { border-style: dashed; background: #e6e4df; }
+.desc-wrap { display: flex; flex-direction: column; gap: 4px; }
+.desc-textarea { width: 100%; min-height: 90px; resize: vertical; border: 1px solid #d0cec8; border-radius: 8px; padding: 10px 12px; font-size: 14px; color: #1a1a1a; background: #fafaf8; outline: none; font-family: inherit; line-height: 1.5; }
+.desc-textarea:focus { border-color: #7f77dd; box-shadow: 0 0 0 3px rgba(127,119,221,0.13); }
+.desc-counter { font-size: 11px; color: #888; text-align: right; }
+.desc-counter.limit { color: #e24b4a; }
 .btn-compound-desktop { font-size: 12px; padding: 8px 16px; border-radius: 8px; border: 1px dashed #534ab7; background: transparent; cursor: pointer; color: #534ab7; transition: all 0.12s; align-self: flex-start; flex-shrink: 0; touch-action: manipulation; display: none; }
 @media (min-width: 700px) { .btn-compound-desktop { display: block; } }
 .btn-compound-desktop:hover { background: color-mix(in srgb,#534ab7 8%,#fff); border-style: solid; }
@@ -198,7 +207,7 @@ header h1 { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
 .cat-potency  { --cat: #d85a30; } .cat-manipulation { --cat: #ba7517; }
 .cat-modifier { --cat: #7f77dd; } .cat-animation { --cat: #d4537e; }
 .cat-status   { --cat: #639922; } .cat-condition { --cat: #b5590c; }
-.cat-design   { --cat: #378add; } .cat-flaw      { --cat: #e24b4a; }
+.cat-flaw      { --cat: #e24b4a; }
 .cat-terrain        { --cat: #1a7a5e; }
 .cat-terrain-effect { --cat: #0f5c45; }
 .cat-obstacle        { --cat: #6b4a9e; }
@@ -695,6 +704,7 @@ const QUALITIES = [
   { id:'dur-status',     name:'Duration - Status',         cat:'Modifier',     cost:3,  flaw:false, noStack:true },
   { id:'dynamic',        name:'Dynamic',                   cat:'Modifier',     cost:1,  flaw:false, noStack:true },
   { id:'efficiency',     name:'Efficiency',                cat:'Modifier',     cost:3,  flaw:false },
+  { id:'employ-design',  name:'Employ Design Action',      cat:'Modifier',     cost:3,  flaw:false },
   { id:'enjoin',         name:'Enjoin',                    cat:'Modifier',     cost:1,  flaw:false, noStack:true },
   { id:'enjoin-trig',    name:'Enjoin Trigger Charge',     cat:'Modifier',     cost:3,  flaw:false },
   { id:'escalating',     name:'Escalating',                cat:'Modifier',     cost:3,  flaw:false, noStack:true },
@@ -785,13 +795,6 @@ const QUALITIES = [
   { id:'o-profane',      name:'Profane',                   cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
   { id:'o-repelling',    name:'Repelling',                 cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
   { id:'o-volleying',    name:'Volleying',                 cat:'Obstacle Effect', cost:3, flaw:false, noStack:true },
-  // Design Actions
-  { id:'add-employ',     name:'Additional Employ',                 cat:'Design', cost:3, flaw:false },
-  { id:'gain-add-use',   name:'Design Action Additional Use',      cat:'Design', cost:3, flaw:false },
-  { id:'emp-charge',     name:'Employ Charge Design Action',       cat:'Design', cost:2, flaw:false },
-  { id:'emp-limited',    name:'Employ Limited Design Action',      cat:'Design', cost:1, flaw:false },
-  { id:'gain-charge',    name:'Gain Charge Design Action',         cat:'Design', cost:3, flaw:false },
-  { id:'gain-limited',   name:'Gain Limited Design Action',        cat:'Design', cost:2, flaw:false },
   // Flaws
   { id:'flaw-backlash',  name:'Backlash',                          cat:'Flaw',   cost:-2, flaw:true },
   { id:'flaw-capric',    name:'Capricious',                        cat:'Flaw',   cost:-2, flaw:true },
@@ -817,7 +820,7 @@ const Q = Object.fromEntries(QUALITIES.map(q=>[q.id,q]));
 const CAT_CSS = {
   Target:'cat-target', Range:'cat-range', Potency:'cat-potency',
   Manipulation:'cat-manipulation', Modifier:'cat-modifier', Animation:'cat-animation',
-  Status:'cat-status', Condition:'cat-condition', Design:'cat-design', Flaw:'cat-flaw',
+  Status:'cat-status', Condition:'cat-condition', Flaw:'cat-flaw',
   Terrain:'cat-terrain', 'Terrain Effect':'cat-terrain-effect',
   Obstacle:'cat-obstacle', 'Obstacle Effect':'cat-obstacle-effect',
 };
@@ -907,6 +910,8 @@ let dragId=null, activeBlockId=null;
 let activeFilter='All', searchText='';
 let isDrawerOpen=false, toastTimer=null;
 let undoStack=[], quickStack=false;
+const openDesc=new Set();
+const DESC_MAX=1000;
 
 function getCR() { return parseInt(document.getElementById('cr-select').value,10); }
 function catClass(c) { return CAT_CSS[c]||''; }
@@ -1132,8 +1137,8 @@ function decrementTarget(bid) { const b=blocks.find(x=>x.bid===bid);if(!b||!b.ta
 function removeRangeFromBlock(bid) { const b=blocks.find(x=>x.bid===bid);if(b){snapshot();b.rangeId=null;renderAll();} }
 function removeGroup(bid,gid) { const b=blocks.find(x=>x.bid===bid);if(b){snapshot();b.groups=b.groups.filter(x=>x.gid!==gid);renderAll();} }
 function removeBlock(bid) { snapshot();blocks=blocks.filter(x=>x.bid!==bid);renderAll(); }
-function addCompoundBlock() { snapshot();blocks.push({bid:nextBid++,isCompound:true,targetId:null,targetCount:0,rangeId:null,groups:[]});if(isMobile())showToast('Compound block added.');renderAll(); }
-function clearAll() { snapshot();blocks=[{bid:nextBid++,isCompound:false,targetId:null,targetCount:0,rangeId:null,groups:[]}];activeBlockId=null;renderAll(); }
+function addCompoundBlock() { snapshot();blocks.push({bid:nextBid++,isCompound:true,targetId:null,targetCount:0,rangeId:null,groups:[],description:''});if(isMobile())showToast('Compound block added.');renderAll(); }
+function clearAll() { snapshot();blocks=[{bid:nextBid++,isCompound:false,targetId:null,targetCount:0,rangeId:null,groups:[],description:''}];openDesc.clear();activeBlockId=null;renderAll(); }
 function setActiveBlock(bid) { activeBlockId=bid;renderAll(); }
 
 // ─── Chip ──────────────────────────────────────────────────────────────────────
@@ -1277,6 +1282,32 @@ function renderAll() {
       for(const g of obstacleGroups) renderGroup(g);
     }
 
+    // Description
+    const descWrap=document.createElement('div');descWrap.className='desc-wrap';
+    const descBtn=document.createElement('button');
+    const setDescBtn=()=>{const has=(b.description||'').length>0;descBtn.className='btn-add-desc'+(has?' filled':'');descBtn.textContent=has?'Remove Description':'Add Description';};
+    setDescBtn();
+    descWrap.appendChild(descBtn);
+    let descTa=null;
+    if(openDesc.has(b.bid)||(b.description||'')){
+      const ta=descTa=document.createElement('textarea');ta.className='desc-textarea';ta.maxLength=DESC_MAX;
+      ta.placeholder='Describe this ability...';ta.value=b.description||'';
+      const ctr=document.createElement('div');ctr.className='desc-counter';
+      const upd=()=>{ctr.textContent=`${ta.value.length} / ${DESC_MAX}`;ctr.classList.toggle('limit',ta.value.length>=DESC_MAX);};
+      upd();
+      ta.addEventListener('click',e=>e.stopPropagation());
+      ta.addEventListener('input',()=>{b.description=ta.value;setDescBtn();upd();});
+      descWrap.appendChild(ta);descWrap.appendChild(ctr);
+    }
+    descBtn.addEventListener('click',e=>{
+      e.stopPropagation();
+      if((b.description||'').length>0){snapshot();b.description='';openDesc.delete(b.bid);renderAll();return;}
+      if(descTa){descTa.focus();return;}
+      openDesc.add(b.bid);renderAll();
+      const t=document.querySelector(`.target-block[data-bid="${b.bid}"] .desc-textarea`);if(t)t.focus();
+    });
+    blockDiv.appendChild(descWrap);
+
     // Block drag/drop
     blockDiv.addEventListener('dragover',e=>{if(!e.dataTransfer.types.includes('reorder-gid')){e.preventDefault();blockDiv.classList.add('drag-over');}});
     blockDiv.addEventListener('dragleave',e=>{if(!blockDiv.contains(e.relatedTarget))blockDiv.classList.remove('drag-over');});
@@ -1376,7 +1407,17 @@ function buildAbilityText(nameOverride, blocksData) {
   return `Ability: ${name}\nCrown Rank: CR ${cr}\n`
     + `Base Cost: ${baseCost}  Flaw Reduction: ${flawCost} (max ${flawMax})  Total: ${total}\n`
     + (totalLines.length ? totalLines.join('  ·  ') + '\n' : '')
-    + '\n' + lines.join('\n');
+    + '\n' + lines.join('\n')
+    + (() => {
+        const withDesc = blocksData.filter(b => (b.description || '').trim());
+        if (!withDesc.length) return '';
+        const multi = withDesc.length > 1;
+        const parts = withDesc.map(b => {
+          const label = multi ? `${b.isCompound ? 'Compound Target' : 'Primary Target'}:\n` : '';
+          return label + b.description.trim();
+        });
+        return '\n\nDescription:\n' + parts.join('\n\n');
+      })();
 }
 
 function doExportCurrent() {
@@ -1422,6 +1463,12 @@ function saveAbility(){
 function loadAbility(entry){
   snapshot();
   blocks=JSON.parse(JSON.stringify(entry.blocks));
+  const OLD_DESIGN=['add-employ','gain-add-use','emp-charge','emp-limited','gain-charge','gain-limited'];
+  for(const b of blocks){
+    b.description=b.description||'';
+    for(const g of b.groups)for(const it of g.items)if(OLD_DESIGN.includes(it.id))it.id='employ-design';
+  }
+  openDesc.clear();
   nextBid=entry.nextBid;nextGid=entry.nextGid;
   document.getElementById('ability-name').value=entry.name;
   document.getElementById('cr-select').value=String(entry.cr||1);
@@ -1457,7 +1504,7 @@ function renderSavedList(){
 
 // ─── Filters ───────────────────────────────────────────────────────────────────
 const filterRow=document.getElementById('filter-row');
-const CAT_COLORS={Target:'#1d9e75',Range:'#378add',Potency:'#d85a30',Manipulation:'#ba7517',Modifier:'#7f77dd',Animation:'#d4537e',Status:'#639922',Condition:'#b5590c',Design:'#378add',Flaw:'#e24b4a',Terrain:'#1a7a5e','Terrain Effect':'#0f5c45',Obstacle:'#6b4a9e','Obstacle Effect':'#4e2d82'};
+const CAT_COLORS={Target:'#1d9e75',Range:'#378add',Potency:'#d85a30',Manipulation:'#ba7517',Modifier:'#7f77dd',Animation:'#d4537e',Status:'#639922',Condition:'#b5590c',Flaw:'#e24b4a',Terrain:'#1a7a5e','Terrain Effect':'#0f5c45',Obstacle:'#6b4a9e','Obstacle Effect':'#4e2d82'};
 ['All',...CATEGORIES].forEach(cat=>{
   const btn=document.createElement('button');btn.className='filter-btn'+(cat==='All'?' active':'');
   const dot=CAT_COLORS[cat]?`<span class="filter-dot" style="background:${CAT_COLORS[cat]}"></span>`:'';
@@ -1679,7 +1726,7 @@ document.getElementById('stance-cr-select').addEventListener('change', () => {
             <select id="cc-design1" onchange="ccOnDesignChange()">
               <option value="">— None —</option>
               <option>Balancer</option><option>Brawler</option><option>Guardian</option>
-              <option>Marksman</option><option>Preceptor</option><option>Tactician</option>
+              <option>Marksmen</option><option>Preceptor</option><option>Tactician</option>
             </select>
           </div>
           <div class="cc-field">
@@ -1687,7 +1734,7 @@ document.getElementById('stance-cr-select').addEventListener('change', () => {
             <select id="cc-design2" onchange="ccOnDesignChange()">
               <option value="">— None —</option>
               <option>Balancer</option><option>Brawler</option><option>Guardian</option>
-              <option>Marksman</option><option>Preceptor</option><option>Tactician</option>
+              <option>Marksmen</option><option>Preceptor</option><option>Tactician</option>
             </select>
           </div>
           <div class="cc-field">
@@ -2399,23 +2446,23 @@ function ccBuildReadableText(s) {
   const spent = ccPointsSpentFromState(s);
   const attrs = s.attrs;
 
-  const resolveVal = ccGradeVal(attrs.Resolve);
-  let vit = resolveVal * s.level;
-  for (const p of s.paradigms) {
-    vit += ccGradeVitSteps(p.grade) * (CC_PARADIGM_VITALITY[p.name] ?? 10);
-  }
-  vit = Math.floor(vit);
+  const enduranceVal = ccGradeVal(attrs.Endurance);
+  const designScore  = CC_DESIGN_VIT_SCORES[s.designVitality]
+    || CC_DESIGN_VIT_SCORES[ccParadigmDesign(s.paradigms[0]?.name || '')]
+    || 16;
+  const vit = (enduranceVal + designScore) * s.level;
 
-  const ap     = 3 + ccGradeVal(attrs.Intensity);
-  const rp     = 3 + ccGradeVal(attrs.Awareness);
+  const gIdx = r => CC_GRADES.findIndex(g => g.rank === r);
+  const ap = 1 + (gIdx(attrs.Intensity) >= 3 ? 1 : 0) + (gIdx(attrs.Intensity) >= 5 ? 1 : 0);
+  const rp = 1 + (gIdx(attrs.Awareness) >= 3 ? 1 : 0) + (gIdx(attrs.Awareness) >= 5 ? 1 : 0);
   const melee  = ccGradeVal(attrs.Power)     * cr;
   const ranged = ccGradeVal(attrs.Finesse)   * cr;
-  const block  = ccGradeVal(attrs.Resolve)   * cr;
+  const block  = ccGradeVal(attrs.Endurance) * cr;
   const dodge  = ccGradeVal(attrs.Intensity) * cr;
   const parry  = ccGradeVal(attrs.Awareness) * cr;
-  const blockDice = CC_GRADE_DICE[attrs.Resolve]   ?? '1d4';
-  const dodgeDice = CC_GRADE_DICE[attrs.Awareness] ?? '1d4';
-  const parryDice = CC_GRADE_DICE[attrs.Intensity] ?? '1d4';
+  const blockDice = CC_GRADE_DICE[attrs.Endurance] ?? '1d6';
+  const dodgeDice = CC_GRADE_DICE[attrs.Awareness] ?? '1d6';
+  const parryDice = CC_GRADE_DICE[attrs.Intensity] ?? '1d6';
 
   const pad = (str, len) => str.padEnd(len, ' ');
   const hr  = '─'.repeat(48);
@@ -2429,7 +2476,8 @@ function ccBuildReadableText(s) {
   lines.push(`Level   : ${s.level}   Crown Rank: CR ${cr}`);
   lines.push(`Designs : ${[s.design1, s.design2].filter(Boolean).join(' / ') || '—'}`);
   lines.push(`Artifact/Facet Ratio: ${s.afRatio ?? 3} / ${6 - (s.afRatio ?? 3)} per level`);
-  lines.push(`Origins : ${s.origins || '—'}`);
+  const originNames = (s.origins || []).map(o => (CC_ORIGINS.find(x => x.id === (o.id || o)) || {}).label).filter(Boolean);
+  lines.push(`Origins : ${originNames.length ? originNames.join(', ') : '—'}`);
   lines.push('');
   lines.push(hr);
   lines.push('POINTS');
@@ -2465,8 +2513,6 @@ function ccBuildReadableText(s) {
   lines.push(hr);
   lines.push('STATS');
   lines.push(hr);
-  const enduranceVal = ccGradeVal(attrs.Endurance);
-  const designScore  = CC_DESIGN_VIT_SCORES[s.designVitality] || CC_DESIGN_VIT_SCORES[ccParadigmDesign(s.paradigms[0]?.name||'')] || 16;
   lines.push(`Action Points   : ${ap}`);
   lines.push(`Reaction Points : ${rp}`);
   lines.push(`Vitality        : ${vit}  (Endurance ${enduranceVal} + Design ${designScore}) × Level ${s.level}`);
@@ -3015,7 +3061,7 @@ function ccInit() {
 ccInit();
 
 // ─── Original Ability/Stance Init ─────────────────────────────────────────────
-blocks=[{bid:nextBid++,isCompound:false,targetId:null,targetCount:0,rangeId:null,groups:[]}];
+blocks=[{bid:nextBid++,isCompound:false,targetId:null,targetCount:0,rangeId:null,groups:[],description:''}];
 activeBlockId=blocks[0].bid;
 renderBank();
 renderAll();
