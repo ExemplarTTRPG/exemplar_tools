@@ -1150,7 +1150,7 @@ function makeChip(id, count, extraClass, onRemove, onAdd, attr, linkedCondition)
   // Size tier label is shown on target chip, not here
   let tierStr='';
 
-  const stackStr=count>1?`<span class="chip-stack">${count}×${qdef.cost}</span>`:'';
+  const stackStr=`<span class="chip-stack">${count}×${qdef.cost}</span>`;
   const attrStr=attr?`<span class="chip-attr">${attr}</span>`:'';
 
   const showAdd=onAdd&&!qdef.noStack;
@@ -1196,7 +1196,7 @@ function renderAll() {
     if(b.targetId){
       const tRow=document.createElement('div');tRow.className='q-group';
       const tq=Q[b.targetId];const tChip=document.createElement('div');tChip.className=`q-chip ${catClass(tq.cat)}`;
-      const ss=(b.targetCount||1)>1?`<span class="chip-stack">${b.targetCount}×${tq.cost}</span>`:'';
+      const ss=`<span class="chip-stack">${b.targetCount||1}×${tq.cost}</span>`;
       const tCanAdd=tq.id!=='single';
       const tCount=b.targetCount||1;
       const tTierTag=(tq.id==='t-size'&&tCount<=5)?`<span class="chip-attr">${T_TIERS[tCount]}</span>`
@@ -1214,7 +1214,7 @@ function renderAll() {
     if(b.rangeId){
       const rRow=document.createElement('div');rRow.className='q-group';
       const rq=Q[b.rangeId];const rChip=document.createElement('div');rChip.className=`q-chip ${catClass(rq.cat)}`;
-      rChip.innerHTML=`<span class="chip-name">${rq.name}</span><span class="chip-remove" role="button">−</span>`;
+      rChip.innerHTML=`<span class="chip-name">${rq.name}</span><span class="chip-stack">1×${rq.cost}</span><span class="chip-remove" role="button">−</span>`;
       rChip.querySelector('.chip-remove').addEventListener('click',e=>{e.stopPropagation();removeRangeFromBlock(b.bid);});
       rRow.appendChild(rChip);
       const rgd=document.createElement('span');rgd.className='group-delete';rgd.textContent='✕';rgd.addEventListener('click',e=>{e.stopPropagation();removeRangeFromBlock(b.bid);});rRow.appendChild(rgd);
@@ -1387,12 +1387,12 @@ function buildAbilityText(nameOverride, blocksData) {
   const lines = [];
   for (const b of blocksData) {
     if (b.isCompound) lines.push('');
-    if (b.targetId) { const tq = Q[b.targetId]; lines.push(`  + ${tq.name} (${tq.cost}×${b.targetCount||1})`); }
-    if (b.rangeId)  { const rq = Q[b.rangeId];  lines.push(`    + ${rq.name} (${rq.cost}×1)`); }
+    if (b.targetId) { const tq = Q[b.targetId]; lines.push(`  + ${tq.name} (${b.targetCount||1}×${tq.cost})`); }
+    if (b.rangeId)  { const rq = Q[b.rangeId];  lines.push(`    + ${rq.name} (1×${rq.cost})`); }
     for (const g of b.groups) {
       for (const it of g.items) {
         const qd = Q[it.id]; if (!qd) continue;
-        lines.push(`    ${qd.flaw?'*':'+'} ${qd.name}${it.attr?` [${it.attr}]`:''}${it.linkedCondition&&Q[it.linkedCondition]?` → ${Q[it.linkedCondition].name}`:''} (${qd.cost}×${it.count})`);
+        lines.push(`    ${qd.flaw?'*':'+'} ${qd.name}${it.attr?` [${it.attr}]`:''}${it.linkedCondition&&Q[it.linkedCondition]?` → ${Q[it.linkedCondition].name}`:''} (${it.count}×${qd.cost})`);
       }
     }
   }
